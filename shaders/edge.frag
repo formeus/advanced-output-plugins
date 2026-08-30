@@ -67,24 +67,46 @@ vec3 globalPatternColor( vec2 pixelPos )
 }
 
 // Chaser: a comet traveling around this slice's own border. There's no
-// bounding box available (this shape can be any polygon a Slice Transform
-// produced), so instead of walking a perimeter we use the LOCAL direction
-// the alpha boundary faces (the gradient of alpha itself, via 4 neighbor
-// taps) as the travel coordinate. For a convex shape this reads as the
-// comet sweeping around the outline; multiple slices stay phase-locked
-// because they all read the same SharedTime.
-vec3 chaserColor( vec2 texUV )
+// host-provided bounding box (this shape can be any polygon a Slice
+// Transform produced), so we reconstruct a LOCAL one live: marching left/
+// right/up/down from this fragment to the alpha boundary in each direction
+// gives, for an axis-aligned rectangle, exactly that rectangle's width/
+// height and this fragment's position within it (any scanline through a
+// rectangle spans its full width, so left-distance + right-distance = the
+// rectangle's width, and left-distance/width = this point's local X).
+// Walking the resulting 4 sides in proportion to their length reproduces a
+// true perimeter parametrization without needing the actual rectangle
+// corners. Multiple slices stay phase-locked because they all read the
+// same SharedTime. Degrades gracefully (but not exactly) for non-rectangular
+// slices, since it's only exact when a horizontal/vertical scanline through
+// the fragment spans the whole shape.
+vec3 chaserColor( vec2 texUV, float centerAlpha )
 {
-	float aR = texture( InputTexture, texUV + vec2( TexelSize.x, 0.0 ) ).a;
-	float aL = texture( InputTexture, texUV - vec2( TexelSize.x, 0.0 ) ).a;
-	float aU = texture( InputTexture, texUV + vec2( 0.0, TexelSize.y ) ).a;
-	float aD = texture( InputTexture, texUV - vec2( 0.0, TexelSize.y ) ).a;
-	vec2 grad = vec2( aR - aL, aU - aD );
+	float distLeft = marchToCrossing( InputTexture, texUV, vec2( -1.0, 0.0 ), TexelSize, MaxSampleDist, centerAlpha );
+	float distRight = marchToCrossing( InputTexture, texUV, vec2( 1.0, 0.0 ), TexelSize, MaxSampleDist, centerAlpha );
+	float distDown = marchToCrossing( InputTexture, texUV, vec2( 0.0, -1.0 ), TexelSize, MaxSampleDist, centerAlpha );
+	float distUp = marchToCrossing( InputTexture, texUV, vec2( 0.0, 1.0 ), TexelSize, MaxSampleDist, centerAlpha );
 
-	float edgeAngle = atan( grad.y, grad.x );
-	float coordinate = edgeAngle / TAU + 0.5;
+	float localWidth = max( distLeft + distRight, 1.0 );
+	float localHeight = max( distDown + distUp, 1.0 );
+	float localX = distLeft / localWidth;// 0 at left edge, 1 at right edge
+	float localY = distDown / localHeight;// 0 at bottom edge, 1 at top edge
 
-	float chasePhase = wavePattern( coordinate, EffectCycles, SharedTime * EffectSpeed );
+	float perim = max( 2.0 * ( localWidth + localHeight ), 1.0 );
+	float m = min( min( distLeft, distRight ), min( distUp, distDown ) );
+
+	float tPerim;
+	if( m == distDown )
+		tPerim = localX * localWidth;
+	else if( m == distRight )
+		tPerim = localWidth + localY * localHeight;
+	else if( m == distUp )
+		tPerim = localWidth + localHeight + ( 1.0 - localX ) * localWidth;
+	else
+		tPerim = 2.0 * localWidth + localHeight + ( 1.0 - localY ) * localHeight;
+	tPerim = clamp( tPerim, 0.0, perim ) / perim;
+
+	float chasePhase = wavePattern( tPerim, EffectCycles, SharedTime * EffectSpeed );
 	float comet = 1.0 - smoothstep( 0.0, 0.12, min( chasePhase, 1.0 - chasePhase ) );
 	return mix( EffectColor2.rgb, EffectColor1.rgb, comet );
 }
@@ -114,7 +136,7 @@ void main()
 	if( EffectType == 1 || EffectType == 2 || EffectType == 3 )
 		finalEdgeRGB = globalPatternColor( pixelPos );
 	else if( EffectType == 4 )
-		finalEdgeRGB = chaserColor( texUV );
+		finalEdgeRGB = chaserColor( texUV, srcA );
 
 	// Interior = the real clip content, inside the alpha shape minus the
 	// edge band -- this is what makes the clip "project only through" the
