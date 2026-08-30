@@ -106,9 +106,11 @@ vec3 chaserColor( vec2 texUV, float centerAlpha )
 		tPerim = 2.0 * localWidth + localHeight + ( 1.0 - localY ) * localHeight;
 	tPerim = clamp( tPerim, 0.0, perim ) / perim;
 
-	float chasePhase = wavePattern( tPerim, EffectCycles, SharedTime * EffectSpeed );
-	float comet = 1.0 - smoothstep( 0.0, 0.12, min( chasePhase, 1.0 - chasePhase ) );
-	return mix( EffectColor2.rgb, EffectColor1.rgb, comet );
+	// A smooth, seamless brightness wave (cosine, not a narrow comet blob
+	// against a flat background) traveling around the perimeter: EffectCycles
+	// full light/dark gradients fit around the loop, animated by SharedTime.
+	float wave = 0.5 + 0.5 * cos( ( tPerim * EffectCycles - SharedTime * EffectSpeed ) * TAU );
+	return mix( EffectColor2.rgb, EffectColor1.rgb, wave );
 }
 
 void main()
