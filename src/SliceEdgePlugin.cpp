@@ -25,20 +25,19 @@ constexpr unsigned int PT_INNER_OPACITY = 11;
 constexpr unsigned int PT_SLICE_BASE = 12;// slot i occupies [PT_SLICE_BASE + i*5, +5)
 constexpr unsigned int PT_SLICE_END  = PT_SLICE_BASE + kSliceSlotCount * 5;// exclusive
 
-constexpr unsigned int PT_INNER_EDGE_MODE   = PT_SLICE_END + 0;
-constexpr unsigned int PT_EFFECT_TYPE       = PT_SLICE_END + 1;
-constexpr unsigned int PT_SYMMETRY          = PT_SLICE_END + 2;
-constexpr unsigned int PT_EFFECT1_R         = PT_SLICE_END + 3;
-constexpr unsigned int PT_EFFECT1_G         = PT_SLICE_END + 4;
-constexpr unsigned int PT_EFFECT1_B         = PT_SLICE_END + 5;
-constexpr unsigned int PT_EFFECT1_A         = PT_SLICE_END + 6;
-constexpr unsigned int PT_EFFECT2_R         = PT_SLICE_END + 7;
-constexpr unsigned int PT_EFFECT2_G         = PT_SLICE_END + 8;
-constexpr unsigned int PT_EFFECT2_B         = PT_SLICE_END + 9;
-constexpr unsigned int PT_EFFECT2_A         = PT_SLICE_END + 10;
-constexpr unsigned int PT_EFFECT_CYCLES     = PT_SLICE_END + 11;
-constexpr unsigned int PT_SPEED             = PT_SLICE_END + 12;
-constexpr unsigned int PT_REVERSE_ROTATION  = PT_SLICE_END + 13;
+constexpr unsigned int PT_EFFECT_TYPE       = PT_SLICE_END + 0;
+constexpr unsigned int PT_SYMMETRY          = PT_SLICE_END + 1;
+constexpr unsigned int PT_EFFECT1_R         = PT_SLICE_END + 2;
+constexpr unsigned int PT_EFFECT1_G         = PT_SLICE_END + 3;
+constexpr unsigned int PT_EFFECT1_B         = PT_SLICE_END + 4;
+constexpr unsigned int PT_EFFECT1_A         = PT_SLICE_END + 5;
+constexpr unsigned int PT_EFFECT2_R         = PT_SLICE_END + 6;
+constexpr unsigned int PT_EFFECT2_G         = PT_SLICE_END + 7;
+constexpr unsigned int PT_EFFECT2_B         = PT_SLICE_END + 8;
+constexpr unsigned int PT_EFFECT2_A         = PT_SLICE_END + 9;
+constexpr unsigned int PT_EFFECT_CYCLES     = PT_SLICE_END + 10;
+constexpr unsigned int PT_SPEED             = PT_SLICE_END + 11;
+constexpr unsigned int PT_REVERSE_ROTATION  = PT_SLICE_END + 12;
 
 constexpr float kEdgeWidthMinPx = 0.0f;
 constexpr float kEdgeWidthMaxPx = 64.0f;
@@ -138,12 +137,8 @@ SliceEdgePlugin::SliceEdgePlugin()
 	for( int i = 0; i < kSliceSlotCount; ++i )
 		RegisterSliceSlotParams( PT_SLICE_BASE, i, sliceSlots[ i ] );
 
-	SetParamInfo( PT_INNER_EDGE_MODE, "Inner Edge Mode", FF_TYPE_OPTION, static_cast< float >( innerEdgeMode ) );
-	SetParamElements( PT_INNER_EDGE_MODE, { "Color", "Effect" }, { 0.0f, 1.0f }, false );
-	SetParamGroup( PT_INNER_EDGE_MODE, "Effect" );
-
 	SetParamInfo( PT_EFFECT_TYPE, "Effect", FF_TYPE_OPTION, static_cast< float >( effectType ) );
-	SetParamElements( PT_EFFECT_TYPE, { "Rotating Rays", "Side To Side", "Up & Down", "Chaser" }, { 0.0f, 1.0f, 2.0f, 3.0f }, false );
+	SetParamElements( PT_EFFECT_TYPE, { "None", "Rotating Rays", "Side To Side", "Up & Down", "Chaser" }, { 0.0f, 1.0f, 2.0f, 3.0f, 4.0f }, false );
 	SetParamGroup( PT_EFFECT_TYPE, "Effect" );
 
 	SetParamInfo( PT_SYMMETRY, "Symmetry", FF_TYPE_BOOLEAN, symmetry );
@@ -262,7 +257,6 @@ FFResult SliceEdgePlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	shader.Set( "InnerColor", innerColor.r, innerColor.g, innerColor.b, innerColor.a );
 	shader.Set( "InnerOpacity", innerOpacity );
 
-	shader.Set( "InnerEdgeMode", innerEdgeMode );
 	shader.Set( "EffectType", effectType );
 	shader.Set( "Symmetry", symmetry ? 1.0f : 0.0f );
 	shader.Set( "EffectColor1", effectColor1.r, effectColor1.g, effectColor1.b, effectColor1.a );
@@ -371,9 +365,6 @@ FFResult SliceEdgePlugin::SetFloatParameter( unsigned int dwIndex, float value )
 	case PT_INNER_OPACITY:
 		innerOpacity = value;
 		break;
-	case PT_INNER_EDGE_MODE:
-		innerEdgeMode = static_cast< int >( value + 0.5f );
-		break;
 	case PT_EFFECT_TYPE:
 		effectType = static_cast< int >( value + 0.5f );
 		break;
@@ -471,8 +462,6 @@ float SliceEdgePlugin::GetFloatParameter( unsigned int index )
 		return innerColor.a;
 	case PT_INNER_OPACITY:
 		return innerOpacity;
-	case PT_INNER_EDGE_MODE:
-		return static_cast< float >( innerEdgeMode );
 	case PT_EFFECT_TYPE:
 		return static_cast< float >( effectType );
 	case PT_SYMMETRY:

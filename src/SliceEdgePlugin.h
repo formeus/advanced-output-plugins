@@ -51,14 +51,15 @@ private:
 
 	SliceSlot sliceSlots[ kSliceSlotCount ];
 
-	// InnerEdgeMode: 0 = Color, 1 = Effect.
-	int innerEdgeMode = 0;
-	// EffectType: 0 = Rotating Rays, 1 = Side To Side, 2 = Up & Down, 3 = Chaser.
-	// Side To Side / Up & Down are the "stripe across every slice" effect: since
-	// their coordinate is the fragment's absolute composition-space position
-	// (not normalized per-slice) and time comes from the process-wide
-	// SharedClock, every slice on every layer running this effect advances the
-	// same pattern in lockstep regardless of where each slice rectangle sits.
+	// EffectType: 0 = None (flat Edge Color), 1 = Rotating Rays, 2 = Side To
+	// Side, 3 = Up & Down, 4 = Chaser. Every non-None effect is masked to the
+	// edge band only (same mask Edge Color itself uses) -- it replaces what
+	// color the border draws with, it never fills the slice's interior.
+	// Rotating Rays/Side To Side/Up & Down compute their coordinate from the
+	// fragment's absolute composition-space position (not per-slice-
+	// normalized), animated from the process-wide SharedClock, so every slice
+	// on every layer running this effect advances the same pattern in
+	// lockstep regardless of where each slice rectangle sits.
 	int effectType = 0;
 	bool symmetry   = false;
 	RGBAColor effectColor1{ 1.0f, 1.0f, 1.0f, 1.0f };
