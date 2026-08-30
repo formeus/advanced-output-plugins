@@ -37,7 +37,7 @@ constexpr unsigned int PT_SPEED            = 23;
 constexpr unsigned int PT_REVERSE_ROTATION = 24;
 
 constexpr float kEdgeWidthMinPx  = 0.0f;
-constexpr float kEdgeWidthMaxPx  = 2.0f;
+constexpr float kEdgeWidthMaxPx  = 10.0f;
 constexpr float kOffsetMinPx     = -1.0f;
 constexpr float kOffsetMaxPx     = 1.0f;
 constexpr float kEffectCyclesMin = 1.0f;
