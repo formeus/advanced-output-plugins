@@ -82,10 +82,10 @@ vec3 globalPatternColor( vec2 pixelPos )
 // the fragment spans the whole shape.
 vec3 chaserColor( vec2 texUV, float centerAlpha )
 {
-	float distLeft = marchToCrossing( InputTexture, texUV, vec2( -1.0, 0.0 ), TexelSize, MaxSampleDist, centerAlpha );
-	float distRight = marchToCrossing( InputTexture, texUV, vec2( 1.0, 0.0 ), TexelSize, MaxSampleDist, centerAlpha );
-	float distDown = marchToCrossing( InputTexture, texUV, vec2( 0.0, -1.0 ), TexelSize, MaxSampleDist, centerAlpha );
-	float distUp = marchToCrossing( InputTexture, texUV, vec2( 0.0, 1.0 ), TexelSize, MaxSampleDist, centerAlpha );
+	float distLeft = marchToCrossing( InputTexture, texUV, vec2( -1.0, 0.0 ), TexelSize, MaxUV, MaxSampleDist, centerAlpha );
+	float distRight = marchToCrossing( InputTexture, texUV, vec2( 1.0, 0.0 ), TexelSize, MaxUV, MaxSampleDist, centerAlpha );
+	float distDown = marchToCrossing( InputTexture, texUV, vec2( 0.0, -1.0 ), TexelSize, MaxUV, MaxSampleDist, centerAlpha );
+	float distUp = marchToCrossing( InputTexture, texUV, vec2( 0.0, 1.0 ), TexelSize, MaxUV, MaxSampleDist, centerAlpha );
 
 	float localWidth = max( distLeft + distRight, 1.0 );
 	float localHeight = max( distDown + distUp, 1.0 );
@@ -122,7 +122,7 @@ void main()
 	vec3 srcRGB = srcPremul.a > 0.0001 ? srcPremul.rgb / srcPremul.a : vec3( 0.0 );
 	float srcA = srcPremul.a;
 
-	float dist = alphaEdgeDistance( InputTexture, texUV, TexelSize, MaxSampleDist, srcA );
+	float dist = alphaEdgeDistance( InputTexture, texUV, TexelSize, MaxUV, MaxSampleDist, srcA );
 
 	float halfWidth = max( EdgeWidthPx, 0.001 ) * 0.5;
 	float gapPx = max( EdgeWidthPx, 1.0 );

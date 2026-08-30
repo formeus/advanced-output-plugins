@@ -5,11 +5,28 @@
 // losing the edge entirely once the clip's alpha drops below 50%.
 const float kAlphaThreshold = 0.02;
 
+// Reads alpha at uv, but treats anywhere outside the texture's valid content
+// area [0, maxUV] as alpha 0 -- GL's default edge sampling instead repeats
+// the boundary texel's real value forever, so a slice whose right/top/
+// bottom side happens to land exactly on the canvas edge (e.g. a plain
+// left/right split, extremely common for Slice Transform output) would
+// never find a crossing marching past that side: the sampled alpha simply
+// keeps repeating the same nonzero value out to maxDist and beyond, so that
+// side of the rectangle never gets detected. Treating "off the canvas" as
+// implicitly transparent gives that side a real crossing to find, exactly
+// like the sides that do have real transparent padding around them.
+float sampleAlphaOrZero( sampler2D tex, vec2 uv, vec2 maxUV )
+{
+	if( uv.x < 0.0 || uv.y < 0.0 || uv.x > maxUV.x || uv.y > maxUV.y )
+		return 0.0;
+	return texture( tex, uv ).a;
+}
+
 // Marches from uv in `dir` (texelSize units) up to maxDist texels, looking
 // for the nearest texel where alpha crosses kAlphaThreshold relative to
 // startAlpha's inside/outside state. Returns the texel-space distance to
 // that crossing, or maxDist + 1.0 ("far away" sentinel) if none is found.
-float marchToCrossing( sampler2D tex, vec2 uv, vec2 dir, vec2 texelSize, float maxDist, float startAlpha )
+float marchToCrossing( sampler2D tex, vec2 uv, vec2 dir, vec2 texelSize, vec2 maxUV, float maxDist, float startAlpha )
 {
 	bool inside = startAlpha > kAlphaThreshold;
 
@@ -21,7 +38,7 @@ float marchToCrossing( sampler2D tex, vec2 uv, vec2 dir, vec2 texelSize, float m
 	// of locality (which is what made this effect expensive: every pixel,
 	// including background/empty ones, was paying the full worst case).
 	vec2 farUV = uv + dir * texelSize * maxDist;
-	bool farInside = texture( tex, farUV ).a > kAlphaThreshold;
+	bool farInside = sampleAlphaOrZero( tex, farUV, maxUV ) > kAlphaThreshold;
 	if( farInside == inside )
 		return maxDist + 1.0;
 
@@ -33,13 +50,13 @@ float marchToCrossing( sampler2D tex, vec2 uv, vec2 dir, vec2 texelSize, float m
 	for( float step = 2.0; step <= maxDist; step += 2.0 )
 	{
 		vec2 sampleUV = uv + dir * texelSize * step;
-		float a = texture( tex, sampleUV ).a;
+		float a = sampleAlphaOrZero( tex, sampleUV, maxUV );
 		bool crossed = inside ? ( a <= kAlphaThreshold ) : ( a > kAlphaThreshold );
 		if( crossed )
 		{
 			float midStep = prevStep + 1.0;
 			vec2 midUV = uv + dir * texelSize * midStep;
-			float midAlpha = texture( tex, midUV ).a;
+			float midAlpha = sampleAlphaOrZero( tex, midUV, maxUV );
 			bool midCrossed = inside ? ( midAlpha <= kAlphaThreshold ) : ( midAlpha > kAlphaThreshold );
 
 			float lo = midCrossed ? prevStep : midStep;
@@ -59,7 +76,7 @@ float marchToCrossing( sampler2D tex, vec2 uv, vec2 dir, vec2 texelSize, float m
 // Marches outward in 8 directions, taking the nearest crossing. Returns a
 // texel-space signed distance to the alpha boundary: positive outside the
 // shape, negative inside.
-float alphaEdgeDistance( sampler2D tex, vec2 uv, vec2 texelSize, float maxDist, float centerAlpha )
+float alphaEdgeDistance( sampler2D tex, vec2 uv, vec2 texelSize, vec2 maxUV, float maxDist, float centerAlpha )
 {
 	bool inside = centerAlpha > kAlphaThreshold;
 	float best = maxDist + 1.0;
@@ -75,7 +92,7 @@ float alphaEdgeDistance( sampler2D tex, vec2 uv, vec2 texelSize, float maxDist, 
 	dirs[ 7 ] = normalize( vec2( -1.0, -1.0 ) );
 
 	for( int d = 0; d < 8; ++d )
-		best = min( best, marchToCrossing( tex, uv, dirs[ d ], texelSize, maxDist, centerAlpha ) );
+		best = min( best, marchToCrossing( tex, uv, dirs[ d ], texelSize, maxUV, maxDist, centerAlpha ) );
 
 	return inside ? -best : best;
 }
