@@ -80,19 +80,20 @@ float marchToCrossing( sampler2D tex, vec2 uv, vec2 dir, vec2 texelSize, vec2 ma
 // half the cost -- slices are axis-aligned rectangles in the overwhelmingly
 // common case (Slice Transform output), where 4 directions already find the
 // true nearest boundary everywhere except a few pixels at the corners.
-float alphaEdgeDistance( sampler2D tex, vec2 uv, vec2 texelSize, vec2 maxUV, float maxDist, float centerAlpha )
+//
+// Also hands back the 4 individual directional distances via out params:
+// Chaser needs exactly these same 4 marches to reconstruct its local
+// bounding box, so callers that need both no longer have to march twice.
+float alphaEdgeDistance( sampler2D tex, vec2 uv, vec2 texelSize, vec2 maxUV, float maxDist, float centerAlpha,
+	out float distRight, out float distLeft, out float distUp, out float distDown )
 {
 	bool inside = centerAlpha > kAlphaThreshold;
-	float best = maxDist + 1.0;
 
-	vec2 dirs[ 4 ];
-	dirs[ 0 ] = vec2( 1.0, 0.0 );
-	dirs[ 1 ] = vec2( -1.0, 0.0 );
-	dirs[ 2 ] = vec2( 0.0, 1.0 );
-	dirs[ 3 ] = vec2( 0.0, -1.0 );
+	distRight = marchToCrossing( tex, uv, vec2( 1.0, 0.0 ), texelSize, maxUV, maxDist, centerAlpha );
+	distLeft = marchToCrossing( tex, uv, vec2( -1.0, 0.0 ), texelSize, maxUV, maxDist, centerAlpha );
+	distUp = marchToCrossing( tex, uv, vec2( 0.0, 1.0 ), texelSize, maxUV, maxDist, centerAlpha );
+	distDown = marchToCrossing( tex, uv, vec2( 0.0, -1.0 ), texelSize, maxUV, maxDist, centerAlpha );
 
-	for( int d = 0; d < 4; ++d )
-		best = min( best, marchToCrossing( tex, uv, dirs[ d ], texelSize, maxUV, maxDist, centerAlpha ) );
-
+	float best = min( min( distRight, distLeft ), min( distUp, distDown ) );
 	return inside ? -best : best;
 }

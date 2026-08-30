@@ -68,25 +68,19 @@ vec3 globalPatternColor( vec2 pixelPos )
 
 // Chaser: a comet traveling around this slice's own border. There's no
 // host-provided bounding box (this shape can be any polygon a Slice
-// Transform produced), so we reconstruct a LOCAL one live: marching left/
-// right/up/down from this fragment to the alpha boundary in each direction
-// gives, for an axis-aligned rectangle, exactly that rectangle's width/
-// height and this fragment's position within it (any scanline through a
-// rectangle spans its full width, so left-distance + right-distance = the
-// rectangle's width, and left-distance/width = this point's local X).
-// Walking the resulting 4 sides in proportion to their length reproduces a
-// true perimeter parametrization without needing the actual rectangle
-// corners. Multiple slices stay phase-locked because they all read the
-// same SharedTime. Degrades gracefully (but not exactly) for non-rectangular
-// slices, since it's only exact when a horizontal/vertical scanline through
-// the fragment spans the whole shape.
-vec3 chaserColor( vec2 texUV, float centerAlpha )
+// Transform produced), so we reconstruct a LOCAL one live from the same 4
+// directional distances alphaEdgeDistance already marched for the edge band
+// (passed in, not re-fetched): for an axis-aligned rectangle, left-distance +
+// right-distance is exactly that rectangle's width, and left-distance/width
+// is this fragment's position within it (any scanline through a rectangle
+// spans its full width). Walking the resulting 4 sides in proportion to
+// their length reproduces a true perimeter parametrization without needing
+// the actual rectangle corners. Multiple slices stay phase-locked because
+// they all read the same SharedTime. Degrades gracefully (but not exactly)
+// for non-rectangular slices, since it's only exact when a horizontal/
+// vertical scanline through the fragment spans the whole shape.
+vec3 chaserColor( float distLeft, float distRight, float distDown, float distUp )
 {
-	float distLeft = marchToCrossing( InputTexture, texUV, vec2( -1.0, 0.0 ), TexelSize, MaxUV, MaxSampleDist, centerAlpha );
-	float distRight = marchToCrossing( InputTexture, texUV, vec2( 1.0, 0.0 ), TexelSize, MaxUV, MaxSampleDist, centerAlpha );
-	float distDown = marchToCrossing( InputTexture, texUV, vec2( 0.0, -1.0 ), TexelSize, MaxUV, MaxSampleDist, centerAlpha );
-	float distUp = marchToCrossing( InputTexture, texUV, vec2( 0.0, 1.0 ), TexelSize, MaxUV, MaxSampleDist, centerAlpha );
-
 	float localWidth = max( distLeft + distRight, 1.0 );
 	float localHeight = max( distDown + distUp, 1.0 );
 	float localX = distLeft / localWidth;// 0 at left edge, 1 at right edge
@@ -124,7 +118,8 @@ void main()
 	vec3 srcRGB = srcPremul.a > 0.0001 ? srcPremul.rgb / srcPremul.a : vec3( 0.0 );
 	float srcA = srcPremul.a;
 
-	float dist = alphaEdgeDistance( InputTexture, texUV, TexelSize, MaxUV, MaxSampleDist, srcA );
+	float distRight, distLeft, distUp, distDown;
+	float dist = alphaEdgeDistance( InputTexture, texUV, TexelSize, MaxUV, MaxSampleDist, srcA, distRight, distLeft, distUp, distDown );
 
 	float halfWidth = max( EdgeWidthPx, 0.001 ) * 0.5;
 	float gapPx = max( EdgeWidthPx, 1.0 );
@@ -138,7 +133,7 @@ void main()
 	if( EffectType == 1 || EffectType == 2 || EffectType == 3 )
 		finalEdgeRGB = globalPatternColor( pixelPos );
 	else if( EffectType == 4 )
-		finalEdgeRGB = chaserColor( texUV, srcA );
+		finalEdgeRGB = chaserColor( distLeft, distRight, distDown, distUp );
 
 	// Interior = the real clip content, inside the alpha shape minus the
 	// edge band -- this is what makes the clip "project only through" the
