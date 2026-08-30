@@ -1,3 +1,6 @@
+uniform sampler2D InputTexture;
+uniform vec2 MaxUV;
+
 uniform vec2 CanvasSizePx;
 uniform float EdgeWidthPx;
 uniform float OffsetPx;
@@ -5,6 +8,7 @@ uniform float SecondEdge;
 uniform vec4 EdgeColor;
 uniform vec4 InnerColor;
 uniform float InnerOpacity;
+uniform int BlendMode;
 
 uniform int EffectType;// 0 = None, 1 = Rotating Rays, 2 = Side To Side, 3 = Up & Down, 4 = Chaser
 uniform float Symmetry;
@@ -99,6 +103,14 @@ vec3 chaserColor( vec2 pixelPos, vec2 rMin, vec2 rMax )
 void main()
 {
 	vec2 pixelPos = uv * CanvasSizePx;
+	vec2 texUV = uv * MaxUV;
+
+	// The host feeds premultiplied colors; unpremultiply so we can do
+	// straight color math (blend modes, tinting), then premultiply again
+	// when writing fragColor at the end.
+	vec4 srcPremul = texture( InputTexture, texUV );
+	vec3 srcRGB = srcPremul.a > 0.0001 ? srcPremul.rgb / srcPremul.a : vec3( 0.0 );
+	float srcA = srcPremul.a;
 
 	float halfWidth = max( EdgeWidthPx, 0.001 ) * 0.5;
 	float gapPx = max( EdgeWidthPx, 1.0 );
@@ -149,15 +161,21 @@ void main()
 	}
 
 	edgeCoverage = clamp( edgeCoverage, 0.0, 1.0 );
-	float interiorCoverage = insideAny * ( 1.0 - edgeCoverage );
 
 	vec3 finalEdgeRGB = ( EffectType != 0 ) ? mix( EdgeColor.rgb, animatedEdgeRGB, animatedActive ) : EdgeColor.rgb;
 
-	vec3 innerRGB = InnerColor.rgb * InnerColor.a * InnerOpacity;
-	float innerA = InnerColor.a * InnerOpacity;
+	// The layer only shows through where it's inside an enabled slice --
+	// everywhere else is fully transparent, so a clip on this layer only
+	// ever projects through the union of the user's slice rectangles.
+	float maskA = srcA * insideAny;
 
-	vec3 outRGB = finalEdgeRGB * EdgeColor.a * edgeCoverage + innerRGB * interiorCoverage;
-	float outA = EdgeColor.a * edgeCoverage + innerA * interiorCoverage;
+	vec3 edgeBlended = blendColor( srcRGB, finalEdgeRGB, BlendMode );
+	vec3 edgeOutRGB = mix( srcRGB, edgeBlended, EdgeColor.a );
 
-	fragColor = vec4( outRGB, outA );
+	vec3 innerBlended = blendColor( srcRGB, InnerColor.rgb, BlendMode );
+	vec3 innerOutRGB = mix( srcRGB, innerBlended, InnerColor.a * InnerOpacity );
+
+	vec3 outRGB = mix( innerOutRGB, edgeOutRGB, edgeCoverage );
+
+	fragColor = vec4( outRGB * maskA, maskA );
 }

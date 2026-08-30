@@ -12,27 +12,28 @@ namespace
 constexpr unsigned int PT_EDGE_WIDTH    = 0;
 constexpr unsigned int PT_OFFSET        = 1;
 constexpr unsigned int PT_SECOND_EDGE   = 2;
-constexpr unsigned int PT_EDGE_R        = 3;
-constexpr unsigned int PT_EDGE_G        = 4;
+constexpr unsigned int PT_EDGE_H        = 3;
+constexpr unsigned int PT_EDGE_S        = 4;
 constexpr unsigned int PT_EDGE_B        = 5;
 constexpr unsigned int PT_EDGE_A        = 6;
-constexpr unsigned int PT_INNER_R       = 7;
-constexpr unsigned int PT_INNER_G       = 8;
+constexpr unsigned int PT_INNER_H       = 7;
+constexpr unsigned int PT_INNER_S       = 8;
 constexpr unsigned int PT_INNER_B       = 9;
 constexpr unsigned int PT_INNER_A       = 10;
 constexpr unsigned int PT_INNER_OPACITY = 11;
+constexpr unsigned int PT_BLEND_MODE    = 12;
 
-constexpr unsigned int PT_SLICE_BASE = 12;// slot i occupies [PT_SLICE_BASE + i*5, +5)
+constexpr unsigned int PT_SLICE_BASE = 13;// slot i occupies [PT_SLICE_BASE + i*5, +5)
 constexpr unsigned int PT_SLICE_END  = PT_SLICE_BASE + kSliceSlotCount * 5;// exclusive
 
 constexpr unsigned int PT_EFFECT_TYPE       = PT_SLICE_END + 0;
 constexpr unsigned int PT_SYMMETRY          = PT_SLICE_END + 1;
-constexpr unsigned int PT_EFFECT1_R         = PT_SLICE_END + 2;
-constexpr unsigned int PT_EFFECT1_G         = PT_SLICE_END + 3;
+constexpr unsigned int PT_EFFECT1_H         = PT_SLICE_END + 2;
+constexpr unsigned int PT_EFFECT1_S         = PT_SLICE_END + 3;
 constexpr unsigned int PT_EFFECT1_B         = PT_SLICE_END + 4;
 constexpr unsigned int PT_EFFECT1_A         = PT_SLICE_END + 5;
-constexpr unsigned int PT_EFFECT2_R         = PT_SLICE_END + 6;
-constexpr unsigned int PT_EFFECT2_G         = PT_SLICE_END + 7;
+constexpr unsigned int PT_EFFECT2_H         = PT_SLICE_END + 6;
+constexpr unsigned int PT_EFFECT2_S         = PT_SLICE_END + 7;
 constexpr unsigned int PT_EFFECT2_B         = PT_SLICE_END + 8;
 constexpr unsigned int PT_EFFECT2_A         = PT_SLICE_END + 9;
 constexpr unsigned int PT_EFFECT_CYCLES     = PT_SLICE_END + 10;
@@ -47,6 +48,10 @@ constexpr float kEffectCyclesMin = 1.0f;
 constexpr float kEffectCyclesMax = 16.0f;
 constexpr float kSpeedMin        = 0.0f;
 constexpr float kSpeedMax        = 4.0f;
+constexpr float kSliceXYMin      = -2.0f;
+constexpr float kSliceXYMax      = 2.0f;
+constexpr float kSliceWHMin      = 0.0f;
+constexpr float kSliceWHMax      = 2.0f;
 
 float Normalize( float value, float lo, float hi )
 {
@@ -92,7 +97,7 @@ static CFFGLPluginInfo PluginInfo(
 	1,                                                                           // Plugin major version
 	0,                                                                           // Plugin minor version
 	FF_EFFECT,                                                                  // Plugin type
-	"Colors and animates the border of up to 4 manually-positioned slices",    // Description
+	"Masks a layer to slice rectangles and colors/animates their border",     // Description
 	"github.com/gregorkunc/resolume_plugin"                                    // About
 );
 
@@ -112,20 +117,24 @@ SliceEdgePlugin::SliceEdgePlugin()
 	SetParamInfo( PT_SECOND_EDGE, "2nd Edge", FF_TYPE_BOOLEAN, secondEdge );
 	SetParamGroup( PT_SECOND_EDGE, "Edge" );
 
-	RegisterColorParam( PT_EDGE_R, "Edge Color", edgeColor );
-	SetParamGroup( PT_EDGE_R, "Edge" );
-	SetParamGroup( PT_EDGE_G, "Edge" );
+	RegisterColorParam( PT_EDGE_H, "Edge Color", edgeColor );
+	SetParamGroup( PT_EDGE_H, "Edge" );
+	SetParamGroup( PT_EDGE_S, "Edge" );
 	SetParamGroup( PT_EDGE_B, "Edge" );
 	SetParamGroup( PT_EDGE_A, "Edge" );
 
-	RegisterColorParam( PT_INNER_R, "Inner Color", innerColor );
-	SetParamGroup( PT_INNER_R, "Inner" );
-	SetParamGroup( PT_INNER_G, "Inner" );
+	RegisterColorParam( PT_INNER_H, "Inner Color", innerColor );
+	SetParamGroup( PT_INNER_H, "Inner" );
+	SetParamGroup( PT_INNER_S, "Inner" );
 	SetParamGroup( PT_INNER_B, "Inner" );
 	SetParamGroup( PT_INNER_A, "Inner" );
 
 	SetParamInfo( PT_INNER_OPACITY, "Inner Opacity", FF_TYPE_STANDARD, innerOpacity );
 	SetParamGroup( PT_INNER_OPACITY, "Inner" );
+
+	SetParamInfo( PT_BLEND_MODE, "Blend Mode", FF_TYPE_OPTION, static_cast< float >( blendMode ) );
+	SetParamElements( PT_BLEND_MODE, { "Normal", "Add", "Multiply", "Screen", "Difference", "Overlay" }, { 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f }, false );
+	SetParamGroup( PT_BLEND_MODE, "Edge" );
 
 	// Reasonable non-overlapping defaults so the effect shows something
 	// sensible (a left/right split) before the user dials in their own rects.
@@ -144,15 +153,15 @@ SliceEdgePlugin::SliceEdgePlugin()
 	SetParamInfo( PT_SYMMETRY, "Symmetry", FF_TYPE_BOOLEAN, symmetry );
 	SetParamGroup( PT_SYMMETRY, "Effect" );
 
-	RegisterColorParam( PT_EFFECT1_R, "Effect Color 1", effectColor1 );
-	SetParamGroup( PT_EFFECT1_R, "Effect" );
-	SetParamGroup( PT_EFFECT1_G, "Effect" );
+	RegisterColorParam( PT_EFFECT1_H, "Effect Color 1", effectColor1 );
+	SetParamGroup( PT_EFFECT1_H, "Effect" );
+	SetParamGroup( PT_EFFECT1_S, "Effect" );
 	SetParamGroup( PT_EFFECT1_B, "Effect" );
 	SetParamGroup( PT_EFFECT1_A, "Effect" );
 
-	RegisterColorParam( PT_EFFECT2_R, "Effect Color 2", effectColor2 );
-	SetParamGroup( PT_EFFECT2_R, "Effect" );
-	SetParamGroup( PT_EFFECT2_G, "Effect" );
+	RegisterColorParam( PT_EFFECT2_H, "Effect Color 2", effectColor2 );
+	SetParamGroup( PT_EFFECT2_H, "Effect" );
+	SetParamGroup( PT_EFFECT2_S, "Effect" );
 	SetParamGroup( PT_EFFECT2_B, "Effect" );
 	SetParamGroup( PT_EFFECT2_A, "Effect" );
 
@@ -174,17 +183,19 @@ SliceEdgePlugin::~SliceEdgePlugin()
 {
 }
 
-void SliceEdgePlugin::RegisterColorParam( unsigned int baseIndex, const char* label, const RGBAColor& defaultValue )
+void SliceEdgePlugin::RegisterColorParam( unsigned int baseIndex, const char* label, const HSBAColor& defaultValue )
 {
-	std::string red   = std::string( label ) + " Red";
-	std::string green = std::string( label ) + " Green";
-	std::string blue  = std::string( label ) + " Blue";
-	std::string alpha = std::string( label ) + " Alpha";
+	// Resolume only renders its native single-swatch color picker for four
+	// consecutive Hue/Saturation/Brightness/Alpha params -- see ColorParam.h.
+	std::string hue = std::string( label ) + " Hue";
+	std::string sat = std::string( label ) + " Saturation";
+	std::string bri = std::string( label ) + " Brightness";
+	std::string alp = std::string( label ) + " Alpha";
 
-	SetParamInfo( baseIndex + 0, red.c_str(), FF_TYPE_RED, defaultValue.r );
-	SetParamInfo( baseIndex + 1, green.c_str(), FF_TYPE_GREEN, defaultValue.g );
-	SetParamInfo( baseIndex + 2, blue.c_str(), FF_TYPE_BLUE, defaultValue.b );
-	SetParamInfo( baseIndex + 3, alpha.c_str(), FF_TYPE_ALPHA, defaultValue.a );
+	SetParamInfo( baseIndex + 0, hue.c_str(), FF_TYPE_HUE, defaultValue.h );
+	SetParamInfo( baseIndex + 1, sat.c_str(), FF_TYPE_SATURATION, defaultValue.s );
+	SetParamInfo( baseIndex + 2, bri.c_str(), FF_TYPE_BRIGHTNESS, defaultValue.b );
+	SetParamInfo( baseIndex + 3, alp.c_str(), FF_TYPE_ALPHA, defaultValue.a );
 }
 
 void SliceEdgePlugin::RegisterSliceSlotParams( unsigned int baseIndex, int slotIndex, const SliceSlot& defaultValue )
@@ -199,10 +210,14 @@ void SliceEdgePlugin::RegisterSliceSlotParams( unsigned int baseIndex, int slotI
 	unsigned int hIdx       = baseIndex + slotIndex * 5 + SF_H;
 
 	SetParamInfo( enabledIdx, ( prefix + "Enabled" ).c_str(), FF_TYPE_BOOLEAN, defaultValue.enabled );
-	SetParamInfo( xIdx, ( prefix + "X" ).c_str(), FF_TYPE_STANDARD, defaultValue.x );
-	SetParamInfo( yIdx, ( prefix + "Y" ).c_str(), FF_TYPE_STANDARD, defaultValue.y );
-	SetParamInfo( wIdx, ( prefix + "Width" ).c_str(), FF_TYPE_STANDARD, defaultValue.w );
-	SetParamInfo( hIdx, ( prefix + "Height" ).c_str(), FF_TYPE_STANDARD, defaultValue.h );
+	SetParamInfo( xIdx, ( prefix + "X" ).c_str(), FF_TYPE_STANDARD, Normalize( defaultValue.x, kSliceXYMin, kSliceXYMax ) );
+	SetParamRange( xIdx, kSliceXYMin, kSliceXYMax );
+	SetParamInfo( yIdx, ( prefix + "Y" ).c_str(), FF_TYPE_STANDARD, Normalize( defaultValue.y, kSliceXYMin, kSliceXYMax ) );
+	SetParamRange( yIdx, kSliceXYMin, kSliceXYMax );
+	SetParamInfo( wIdx, ( prefix + "Width" ).c_str(), FF_TYPE_STANDARD, Normalize( defaultValue.w, kSliceWHMin, kSliceWHMax ) );
+	SetParamRange( wIdx, kSliceWHMin, kSliceWHMax );
+	SetParamInfo( hIdx, ( prefix + "Height" ).c_str(), FF_TYPE_STANDARD, Normalize( defaultValue.h, kSliceWHMin, kSliceWHMax ) );
+	SetParamRange( hIdx, kSliceWHMin, kSliceWHMax );
 
 	SetParamGroup( enabledIdx, groupName );
 	SetParamGroup( xIdx, groupName );
@@ -244,7 +259,15 @@ FFResult SliceEdgePlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	if( pGL->numInputTextures < 1 || pGL->inputTextures[ 0 ] == nullptr )
 		return FF_FAIL;
 
+	const FFGLTextureStruct& inputTexture = *pGL->inputTextures[ 0 ];
+
 	ScopedShaderBinding shaderBinding( shader.GetGLID() );
+	ScopedSamplerActivation activateSampler( 0 );
+	Scoped2DTextureBinding textureBinding( inputTexture.Handle );
+
+	shader.Set( "InputTexture", 0 );
+	FFGLTexCoords maxUV = GetMaxGLTexCoords( inputTexture );
+	shader.Set( "MaxUV", maxUV.s, maxUV.t );
 
 	float canvasWidthPx  = static_cast< float >( currentViewport.width );
 	float canvasHeightPx = static_cast< float >( currentViewport.height );
@@ -253,14 +276,29 @@ FFResult SliceEdgePlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	shader.Set( "EdgeWidthPx", edgeWidthPx );
 	shader.Set( "OffsetPx", offsetPx );
 	shader.Set( "SecondEdge", secondEdge ? 1.0f : 0.0f );
-	shader.Set( "EdgeColor", edgeColor.r, edgeColor.g, edgeColor.b, edgeColor.a );
-	shader.Set( "InnerColor", innerColor.r, innerColor.g, innerColor.b, innerColor.a );
+
+	float edgeR, edgeG, edgeB;
+	HSVtoRGB( edgeColor.h, edgeColor.s, edgeColor.b, edgeR, edgeG, edgeB );
+	shader.Set( "EdgeColor", edgeR, edgeG, edgeB, edgeColor.a );
+
+	float innerR, innerG, innerB;
+	HSVtoRGB( innerColor.h, innerColor.s, innerColor.b, innerR, innerG, innerB );
+	shader.Set( "InnerColor", innerR, innerG, innerB, innerColor.a );
+
 	shader.Set( "InnerOpacity", innerOpacity );
+	shader.Set( "BlendMode", blendMode );
 
 	shader.Set( "EffectType", effectType );
 	shader.Set( "Symmetry", symmetry ? 1.0f : 0.0f );
-	shader.Set( "EffectColor1", effectColor1.r, effectColor1.g, effectColor1.b, effectColor1.a );
-	shader.Set( "EffectColor2", effectColor2.r, effectColor2.g, effectColor2.b, effectColor2.a );
+
+	float effect1R, effect1G, effect1B;
+	HSVtoRGB( effectColor1.h, effectColor1.s, effectColor1.b, effect1R, effect1G, effect1B );
+	shader.Set( "EffectColor1", effect1R, effect1G, effect1B, effectColor1.a );
+
+	float effect2R, effect2G, effect2B;
+	HSVtoRGB( effectColor2.h, effectColor2.s, effectColor2.b, effect2R, effect2G, effect2B );
+	shader.Set( "EffectColor2", effect2R, effect2G, effect2B, effectColor2.a );
+
 	shader.Set( "EffectCycles", effectCycles );
 	shader.Set( "EffectSpeed", speed * ( reverseRotation ? -1.0f : 1.0f ) );
 	// Wrapped so the float uniform keeps enough precision over a long VJ set;
@@ -310,16 +348,16 @@ FFResult SliceEdgePlugin::SetFloatParameter( unsigned int dwIndex, float value )
 			slot.enabled = value != 0.0f;
 			break;
 		case SF_X:
-			slot.x = value;
+			slot.x = Denormalize( value, kSliceXYMin, kSliceXYMax );
 			break;
 		case SF_Y:
-			slot.y = value;
+			slot.y = Denormalize( value, kSliceXYMin, kSliceXYMax );
 			break;
 		case SF_W:
-			slot.w = value;
+			slot.w = Denormalize( value, kSliceWHMin, kSliceWHMax );
 			break;
 		case SF_H:
-			slot.h = value;
+			slot.h = Denormalize( value, kSliceWHMin, kSliceWHMax );
 			break;
 		default:
 			return FF_FAIL;
@@ -338,11 +376,11 @@ FFResult SliceEdgePlugin::SetFloatParameter( unsigned int dwIndex, float value )
 	case PT_SECOND_EDGE:
 		secondEdge = value != 0.0f;
 		break;
-	case PT_EDGE_R:
-		edgeColor.r = value;
+	case PT_EDGE_H:
+		edgeColor.h = value;
 		break;
-	case PT_EDGE_G:
-		edgeColor.g = value;
+	case PT_EDGE_S:
+		edgeColor.s = value;
 		break;
 	case PT_EDGE_B:
 		edgeColor.b = value;
@@ -350,11 +388,11 @@ FFResult SliceEdgePlugin::SetFloatParameter( unsigned int dwIndex, float value )
 	case PT_EDGE_A:
 		edgeColor.a = value;
 		break;
-	case PT_INNER_R:
-		innerColor.r = value;
+	case PT_INNER_H:
+		innerColor.h = value;
 		break;
-	case PT_INNER_G:
-		innerColor.g = value;
+	case PT_INNER_S:
+		innerColor.s = value;
 		break;
 	case PT_INNER_B:
 		innerColor.b = value;
@@ -365,17 +403,20 @@ FFResult SliceEdgePlugin::SetFloatParameter( unsigned int dwIndex, float value )
 	case PT_INNER_OPACITY:
 		innerOpacity = value;
 		break;
+	case PT_BLEND_MODE:
+		blendMode = static_cast< int >( value + 0.5f );
+		break;
 	case PT_EFFECT_TYPE:
 		effectType = static_cast< int >( value + 0.5f );
 		break;
 	case PT_SYMMETRY:
 		symmetry = value != 0.0f;
 		break;
-	case PT_EFFECT1_R:
-		effectColor1.r = value;
+	case PT_EFFECT1_H:
+		effectColor1.h = value;
 		break;
-	case PT_EFFECT1_G:
-		effectColor1.g = value;
+	case PT_EFFECT1_S:
+		effectColor1.s = value;
 		break;
 	case PT_EFFECT1_B:
 		effectColor1.b = value;
@@ -383,11 +424,11 @@ FFResult SliceEdgePlugin::SetFloatParameter( unsigned int dwIndex, float value )
 	case PT_EFFECT1_A:
 		effectColor1.a = value;
 		break;
-	case PT_EFFECT2_R:
-		effectColor2.r = value;
+	case PT_EFFECT2_H:
+		effectColor2.h = value;
 		break;
-	case PT_EFFECT2_G:
-		effectColor2.g = value;
+	case PT_EFFECT2_S:
+		effectColor2.s = value;
 		break;
 	case PT_EFFECT2_B:
 		effectColor2.b = value;
@@ -425,13 +466,13 @@ float SliceEdgePlugin::GetFloatParameter( unsigned int index )
 		case SF_ENABLED:
 			return slot.enabled ? 1.0f : 0.0f;
 		case SF_X:
-			return slot.x;
+			return Normalize( slot.x, kSliceXYMin, kSliceXYMax );
 		case SF_Y:
-			return slot.y;
+			return Normalize( slot.y, kSliceXYMin, kSliceXYMax );
 		case SF_W:
-			return slot.w;
+			return Normalize( slot.w, kSliceWHMin, kSliceWHMax );
 		case SF_H:
-			return slot.h;
+			return Normalize( slot.h, kSliceWHMin, kSliceWHMax );
 		}
 		return 0.0f;
 	}
@@ -444,40 +485,42 @@ float SliceEdgePlugin::GetFloatParameter( unsigned int index )
 		return Normalize( offsetPx, kOffsetMinPx, kOffsetMaxPx );
 	case PT_SECOND_EDGE:
 		return secondEdge ? 1.0f : 0.0f;
-	case PT_EDGE_R:
-		return edgeColor.r;
-	case PT_EDGE_G:
-		return edgeColor.g;
+	case PT_EDGE_H:
+		return edgeColor.h;
+	case PT_EDGE_S:
+		return edgeColor.s;
 	case PT_EDGE_B:
 		return edgeColor.b;
 	case PT_EDGE_A:
 		return edgeColor.a;
-	case PT_INNER_R:
-		return innerColor.r;
-	case PT_INNER_G:
-		return innerColor.g;
+	case PT_INNER_H:
+		return innerColor.h;
+	case PT_INNER_S:
+		return innerColor.s;
 	case PT_INNER_B:
 		return innerColor.b;
 	case PT_INNER_A:
 		return innerColor.a;
 	case PT_INNER_OPACITY:
 		return innerOpacity;
+	case PT_BLEND_MODE:
+		return static_cast< float >( blendMode );
 	case PT_EFFECT_TYPE:
 		return static_cast< float >( effectType );
 	case PT_SYMMETRY:
 		return symmetry ? 1.0f : 0.0f;
-	case PT_EFFECT1_R:
-		return effectColor1.r;
-	case PT_EFFECT1_G:
-		return effectColor1.g;
+	case PT_EFFECT1_H:
+		return effectColor1.h;
+	case PT_EFFECT1_S:
+		return effectColor1.s;
 	case PT_EFFECT1_B:
 		return effectColor1.b;
 	case PT_EFFECT1_A:
 		return effectColor1.a;
-	case PT_EFFECT2_R:
-		return effectColor2.r;
-	case PT_EFFECT2_G:
-		return effectColor2.g;
+	case PT_EFFECT2_H:
+		return effectColor2.h;
+	case PT_EFFECT2_S:
+		return effectColor2.s;
 	case PT_EFFECT2_B:
 		return effectColor2.b;
 	case PT_EFFECT2_A:

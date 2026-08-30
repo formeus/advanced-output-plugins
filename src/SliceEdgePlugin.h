@@ -7,8 +7,10 @@ constexpr int kSliceSlotCount = 4;
 struct SliceSlot
 {
 	bool enabled = false;
-	// Normalized composition-space fractions, origin at top-left (matches how
-	// the user reads slice positions off Resolume's Advanced Output editor).
+	// Composition-space fractions, origin at top-left (matches how the user
+	// reads slice positions off Resolume's Advanced Output editor). X/Y may
+	// go negative or past 1 so a slice can sit partly or fully outside the
+	// visible canvas.
 	float x = 0.0f, y = 0.0f, w = 0.5f, h = 0.5f;
 };
 
@@ -26,7 +28,7 @@ public:
 	float GetFloatParameter( unsigned int index ) override;
 
 private:
-	void RegisterColorParam( unsigned int baseIndex, const char* label, const RGBAColor& defaultValue );
+	void RegisterColorParam( unsigned int baseIndex, const char* label, const HSBAColor& defaultValue );
 	void RegisterSliceSlotParams( unsigned int baseIndex, int slotIndex, const SliceSlot& defaultValue );
 
 	ffglex::FFGLShader shader;
@@ -45,11 +47,16 @@ private:
 	float offsetPx    = 0.0f;
 	bool secondEdge    = false;
 
-	RGBAColor edgeColor{ 1.0f, 1.0f, 1.0f, 1.0f };
-	RGBAColor innerColor{ 0.0f, 0.0f, 0.0f, 0.0f };
+	HSBAColor edgeColor{ 0.0f, 0.0f, 1.0f, 1.0f };
+	HSBAColor innerColor{ 0.0f, 0.0f, 0.0f, 0.0f };
 	float innerOpacity = 1.0f;
 
 	SliceSlot sliceSlots[ kSliceSlotCount ];
+
+	// BlendMode controls how the edge/interior color combines with the
+	// original clip pixel underneath: 0 Normal, 1 Add, 2 Multiply, 3 Screen,
+	// 4 Difference, 5 Overlay.
+	int blendMode = 0;
 
 	// EffectType: 0 = None (flat Edge Color), 1 = Rotating Rays, 2 = Side To
 	// Side, 3 = Up & Down, 4 = Chaser. Every non-None effect is masked to the
@@ -62,8 +69,8 @@ private:
 	// lockstep regardless of where each slice rectangle sits.
 	int effectType = 0;
 	bool symmetry   = false;
-	RGBAColor effectColor1{ 1.0f, 1.0f, 1.0f, 1.0f };
-	RGBAColor effectColor2{ 0.0f, 0.0f, 0.0f, 1.0f };
+	HSBAColor effectColor1{ 0.0f, 0.0f, 1.0f, 1.0f };
+	HSBAColor effectColor2{ 0.0f, 0.0f, 0.0f, 1.0f };
 	float effectCycles     = 4.0f;
 	float speed             = 1.0f;
 	bool reverseRotation    = false;
