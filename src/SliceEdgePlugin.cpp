@@ -22,35 +22,28 @@ constexpr unsigned int PT_INNER_B       = 9;
 constexpr unsigned int PT_INNER_A       = 10;
 constexpr unsigned int PT_INNER_OPACITY = 11;
 
-constexpr unsigned int PT_SLICE_BASE = 12;// slot i occupies [PT_SLICE_BASE + i*5, +5)
-constexpr unsigned int PT_SLICE_END  = PT_SLICE_BASE + kSliceSlotCount * 5;// exclusive
+constexpr unsigned int PT_EFFECT_TYPE      = 12;
+constexpr unsigned int PT_SYMMETRY         = 13;
+constexpr unsigned int PT_EFFECT1_H        = 14;
+constexpr unsigned int PT_EFFECT1_S        = 15;
+constexpr unsigned int PT_EFFECT1_B        = 16;
+constexpr unsigned int PT_EFFECT1_A        = 17;
+constexpr unsigned int PT_EFFECT2_H        = 18;
+constexpr unsigned int PT_EFFECT2_S        = 19;
+constexpr unsigned int PT_EFFECT2_B        = 20;
+constexpr unsigned int PT_EFFECT2_A        = 21;
+constexpr unsigned int PT_EFFECT_CYCLES    = 22;
+constexpr unsigned int PT_SPEED            = 23;
+constexpr unsigned int PT_REVERSE_ROTATION = 24;
 
-constexpr unsigned int PT_EFFECT_TYPE       = PT_SLICE_END + 0;
-constexpr unsigned int PT_SYMMETRY          = PT_SLICE_END + 1;
-constexpr unsigned int PT_EFFECT1_H         = PT_SLICE_END + 2;
-constexpr unsigned int PT_EFFECT1_S         = PT_SLICE_END + 3;
-constexpr unsigned int PT_EFFECT1_B         = PT_SLICE_END + 4;
-constexpr unsigned int PT_EFFECT1_A         = PT_SLICE_END + 5;
-constexpr unsigned int PT_EFFECT2_H         = PT_SLICE_END + 6;
-constexpr unsigned int PT_EFFECT2_S         = PT_SLICE_END + 7;
-constexpr unsigned int PT_EFFECT2_B         = PT_SLICE_END + 8;
-constexpr unsigned int PT_EFFECT2_A         = PT_SLICE_END + 9;
-constexpr unsigned int PT_EFFECT_CYCLES     = PT_SLICE_END + 10;
-constexpr unsigned int PT_SPEED             = PT_SLICE_END + 11;
-constexpr unsigned int PT_REVERSE_ROTATION  = PT_SLICE_END + 12;
-
-constexpr float kEdgeWidthMinPx = 0.0f;
-constexpr float kEdgeWidthMaxPx = 64.0f;
-constexpr float kOffsetMinPx    = -32.0f;
-constexpr float kOffsetMaxPx    = 32.0f;
+constexpr float kEdgeWidthMinPx  = 0.0f;
+constexpr float kEdgeWidthMaxPx  = 64.0f;
+constexpr float kOffsetMinPx     = -32.0f;
+constexpr float kOffsetMaxPx     = 32.0f;
 constexpr float kEffectCyclesMin = 1.0f;
 constexpr float kEffectCyclesMax = 16.0f;
 constexpr float kSpeedMin        = 0.0f;
 constexpr float kSpeedMax        = 4.0f;
-constexpr float kSliceXYMin      = -2.0f;
-constexpr float kSliceXYMax      = 2.0f;
-constexpr float kSliceWHMin      = 0.0f;
-constexpr float kSliceWHMax      = 2.0f;
 
 float Normalize( float value, float lo, float hi )
 {
@@ -60,15 +53,6 @@ float Denormalize( float t, float lo, float hi )
 {
 	return lo + t * ( hi - lo );
 }
-
-enum SliceField
-{
-	SF_ENABLED,
-	SF_X,
-	SF_Y,
-	SF_W,
-	SF_H,
-};
 
 // Shader sources are loaded from disk at InitGL time so edits are picked up on
 // rebuild without needing to re-embed strings during development (Phase D
@@ -89,15 +73,15 @@ const char kGLSLVersion[] = "#version 410 core\n";
 
 static CFFGLPluginInfo PluginInfo(
 	PluginFactory< SliceEdgePlugin >,
-	"SLED",                                                                     // Plugin unique ID (max 4 chars)
-	"Slice Edge",                                                               // Plugin name
-	2,                                                                           // API major version
-	1,                                                                           // API minor version
-	1,                                                                           // Plugin major version
-	0,                                                                           // Plugin minor version
-	FF_EFFECT,                                                                  // Plugin type
-	"Masks a layer to slice rectangles and colors/animates their border",     // Description
-	"github.com/gregorkunc/resolume_plugin"                                    // About
+	"SLED",                                                                // Plugin unique ID (max 4 chars)
+	"Slice Edge",                                                          // Plugin name
+	2,                                                                      // API major version
+	1,                                                                      // API minor version
+	1,                                                                      // Plugin major version
+	0,                                                                      // Plugin minor version
+	FF_EFFECT,                                                             // Plugin type
+	"Colors/animates the alpha edge of a slice-shaped (masked) clip",    // Description
+	"github.com/gregorkunc/resolume_plugin"                               // About
 );
 
 SliceEdgePlugin::SliceEdgePlugin()
@@ -130,16 +114,6 @@ SliceEdgePlugin::SliceEdgePlugin()
 
 	SetParamInfo( PT_INNER_OPACITY, "Inner Opacity", FF_TYPE_STANDARD, innerOpacity );
 	SetParamGroup( PT_INNER_OPACITY, "Inner" );
-
-	// Reasonable non-overlapping defaults so the effect shows something
-	// sensible (a left/right split) before the user dials in their own rects.
-	sliceSlots[ 0 ] = { true, 0.0f, 0.0f, 0.5f, 1.0f };
-	sliceSlots[ 1 ] = { true, 0.5f, 0.0f, 0.5f, 1.0f };
-	sliceSlots[ 2 ] = { false, 0.0f, 0.5f, 0.5f, 0.5f };
-	sliceSlots[ 3 ] = { false, 0.5f, 0.5f, 0.5f, 0.5f };
-
-	for( int i = 0; i < kSliceSlotCount; ++i )
-		RegisterSliceSlotParams( PT_SLICE_BASE, i, sliceSlots[ i ] );
 
 	SetParamInfo( PT_EFFECT_TYPE, "Effect", FF_TYPE_OPTION, static_cast< float >( effectType ) );
 	SetParamElements( PT_EFFECT_TYPE, { "None", "Rotating Rays", "Side To Side", "Up & Down", "Chaser" }, { 0.0f, 1.0f, 2.0f, 3.0f, 4.0f }, false );
@@ -193,34 +167,6 @@ void SliceEdgePlugin::RegisterColorParam( unsigned int baseIndex, const char* la
 	SetParamInfo( baseIndex + 3, alp.c_str(), FF_TYPE_ALPHA, defaultValue.a );
 }
 
-void SliceEdgePlugin::RegisterSliceSlotParams( unsigned int baseIndex, int slotIndex, const SliceSlot& defaultValue )
-{
-	std::string groupName = "Slice " + std::to_string( slotIndex + 1 );
-	std::string prefix    = groupName + " ";
-
-	unsigned int enabledIdx = baseIndex + slotIndex * 5 + SF_ENABLED;
-	unsigned int xIdx       = baseIndex + slotIndex * 5 + SF_X;
-	unsigned int yIdx       = baseIndex + slotIndex * 5 + SF_Y;
-	unsigned int wIdx       = baseIndex + slotIndex * 5 + SF_W;
-	unsigned int hIdx       = baseIndex + slotIndex * 5 + SF_H;
-
-	SetParamInfo( enabledIdx, ( prefix + "Enabled" ).c_str(), FF_TYPE_BOOLEAN, defaultValue.enabled );
-	SetParamInfo( xIdx, ( prefix + "X" ).c_str(), FF_TYPE_STANDARD, Normalize( defaultValue.x, kSliceXYMin, kSliceXYMax ) );
-	SetParamRange( xIdx, kSliceXYMin, kSliceXYMax );
-	SetParamInfo( yIdx, ( prefix + "Y" ).c_str(), FF_TYPE_STANDARD, Normalize( defaultValue.y, kSliceXYMin, kSliceXYMax ) );
-	SetParamRange( yIdx, kSliceXYMin, kSliceXYMax );
-	SetParamInfo( wIdx, ( prefix + "Width" ).c_str(), FF_TYPE_STANDARD, Normalize( defaultValue.w, kSliceWHMin, kSliceWHMax ) );
-	SetParamRange( wIdx, kSliceWHMin, kSliceWHMax );
-	SetParamInfo( hIdx, ( prefix + "Height" ).c_str(), FF_TYPE_STANDARD, Normalize( defaultValue.h, kSliceWHMin, kSliceWHMax ) );
-	SetParamRange( hIdx, kSliceWHMin, kSliceWHMax );
-
-	SetParamGroup( enabledIdx, groupName );
-	SetParamGroup( xIdx, groupName );
-	SetParamGroup( yIdx, groupName );
-	SetParamGroup( wIdx, groupName );
-	SetParamGroup( hIdx, groupName );
-}
-
 FFResult SliceEdgePlugin::InitGL( const FFGLViewportStruct* vp )
 {
 	std::string vertexSource   = kGLSLVersion + LoadShaderFile( "edge.vert" );
@@ -235,15 +181,6 @@ FFResult SliceEdgePlugin::InitGL( const FFGLViewportStruct* vp )
 	{
 		DeInitGL();
 		return FF_FAIL;
-	}
-
-	ScopedShaderBinding shaderBinding( shader.GetGLID() );
-	for( int i = 0; i < kSliceSlotCount; ++i )
-	{
-		std::string base   = "[" + std::to_string( i ) + "]";
-		sliceEnabledLoc[ i ] = shader.FindUniform( ( "SliceEnabled" + base ).c_str() );
-		sliceMinLoc[ i ]     = shader.FindUniform( ( "SliceMin" + base ).c_str() );
-		sliceMaxLoc[ i ]     = shader.FindUniform( ( "SliceMax" + base ).c_str() );
 	}
 
 	return CFFGLPlugin::InitGL( vp );
@@ -263,14 +200,22 @@ FFResult SliceEdgePlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	shader.Set( "InputTexture", 0 );
 	FFGLTexCoords maxUV = GetMaxGLTexCoords( inputTexture );
 	shader.Set( "MaxUV", maxUV.s, maxUV.t );
+	shader.Set( "TexelSize", 1.0f / static_cast< float >( inputTexture.HardwareWidth ), 1.0f / static_cast< float >( inputTexture.HardwareHeight ) );
 
 	float canvasWidthPx  = static_cast< float >( currentViewport.width );
 	float canvasHeightPx = static_cast< float >( currentViewport.height );
-
 	shader.Set( "CanvasSizePx", canvasWidthPx, canvasHeightPx );
+
 	shader.Set( "EdgeWidthPx", edgeWidthPx );
 	shader.Set( "OffsetPx", offsetPx );
 	shader.Set( "SecondEdge", secondEdge ? 1.0f : 0.0f );
+
+	// Ray-march distance is capped independent of the param range: an
+	// unbounded march at large Edge Width/Offset values would cost hundreds
+	// of texture fetches per pixel. This keeps it real-time on 4K; a proper
+	// distance-field prepass is a future optimization, not a v1 requirement.
+	float maxSampleDist = std::min( edgeWidthPx * 0.5f + std::fabs( offsetPx ) + edgeWidthPx + 4.0f, 48.0f );
+	shader.Set( "MaxSampleDist", maxSampleDist );
 
 	float edgeR, edgeG, edgeB;
 	HSVtoRGB( edgeColor.h, edgeColor.s, edgeColor.b, edgeR, edgeG, edgeB );
@@ -299,21 +244,6 @@ FFResult SliceEdgePlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	// every effect turns this back into a phase via fract(time * speed).
 	shader.Set( "SharedTime", static_cast< float >( std::fmod( GetSharedClockSeconds(), 10000.0 ) ) );
 
-	for( int i = 0; i < kSliceSlotCount; ++i )
-	{
-		const SliceSlot& slot = sliceSlots[ i ];
-
-		// Slot Y/Height are stored top-left-origin (how the user reads them
-		// off Resolume's Advanced Output editor); flip to GL's bottom-left
-		// origin here so the shader only ever deals with GL-native uv/pixels.
-		float glYMin = 1.0f - ( slot.y + slot.h );
-		float glYMax = 1.0f - slot.y;
-
-		glUniform1f( sliceEnabledLoc[ i ], slot.enabled ? 1.0f : 0.0f );
-		glUniform2f( sliceMinLoc[ i ], slot.x * canvasWidthPx, glYMin * canvasHeightPx );
-		glUniform2f( sliceMaxLoc[ i ], ( slot.x + slot.w ) * canvasWidthPx, glYMax * canvasHeightPx );
-	}
-
 	quad.Draw();
 
 	return FF_SUCCESS;
@@ -329,36 +259,6 @@ FFResult SliceEdgePlugin::DeInitGL()
 
 FFResult SliceEdgePlugin::SetFloatParameter( unsigned int dwIndex, float value )
 {
-	if( dwIndex >= PT_SLICE_BASE && dwIndex < PT_SLICE_END )
-	{
-		unsigned int local = dwIndex - PT_SLICE_BASE;
-		int slotIndex       = static_cast< int >( local / 5 );
-		int field            = static_cast< int >( local % 5 );
-
-		SliceSlot& slot = sliceSlots[ slotIndex ];
-		switch( field )
-		{
-		case SF_ENABLED:
-			slot.enabled = value != 0.0f;
-			break;
-		case SF_X:
-			slot.x = Denormalize( value, kSliceXYMin, kSliceXYMax );
-			break;
-		case SF_Y:
-			slot.y = Denormalize( value, kSliceXYMin, kSliceXYMax );
-			break;
-		case SF_W:
-			slot.w = Denormalize( value, kSliceWHMin, kSliceWHMax );
-			break;
-		case SF_H:
-			slot.h = Denormalize( value, kSliceWHMin, kSliceWHMax );
-			break;
-		default:
-			return FF_FAIL;
-		}
-		return FF_SUCCESS;
-	}
-
 	switch( dwIndex )
 	{
 	case PT_EDGE_WIDTH:
@@ -445,29 +345,6 @@ FFResult SliceEdgePlugin::SetFloatParameter( unsigned int dwIndex, float value )
 
 float SliceEdgePlugin::GetFloatParameter( unsigned int index )
 {
-	if( index >= PT_SLICE_BASE && index < PT_SLICE_END )
-	{
-		unsigned int local = index - PT_SLICE_BASE;
-		int slotIndex       = static_cast< int >( local / 5 );
-		int field            = static_cast< int >( local % 5 );
-
-		const SliceSlot& slot = sliceSlots[ slotIndex ];
-		switch( field )
-		{
-		case SF_ENABLED:
-			return slot.enabled ? 1.0f : 0.0f;
-		case SF_X:
-			return Normalize( slot.x, kSliceXYMin, kSliceXYMax );
-		case SF_Y:
-			return Normalize( slot.y, kSliceXYMin, kSliceXYMax );
-		case SF_W:
-			return Normalize( slot.w, kSliceWHMin, kSliceWHMax );
-		case SF_H:
-			return Normalize( slot.h, kSliceWHMin, kSliceWHMax );
-		}
-		return 0.0f;
-	}
-
 	switch( index )
 	{
 	case PT_EDGE_WIDTH:

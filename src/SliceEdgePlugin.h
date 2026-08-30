@@ -2,18 +2,14 @@
 #include <FFGLSDK.h>
 #include "ColorParam.h"
 
-constexpr int kSliceSlotCount = 4;
-
-struct SliceSlot
-{
-	bool enabled = false;
-	// Composition-space fractions, origin at top-left (matches how the user
-	// reads slice positions off Resolume's Advanced Output editor). X/Y may
-	// go negative or past 1 so a slice can sit partly or fully outside the
-	// visible canvas.
-	float x = 0.0f, y = 0.0f, w = 0.5f, h = 0.5f;
-};
-
+// One SliceEdge instance = one slice. The intended workflow: put a native
+// Resolume "Slice Transform" effect on a (blank) clip first, dragging the
+// desired Advanced Output Slice onto it -- that gives the clip's own alpha a
+// real boundary shaped exactly like that slice (rect or polygon, live-
+// updating if the slice geometry changes in Advanced Output). SliceEdge then
+// just detects that alpha boundary; it needs no geometry parameters of its
+// own. Multiple slices = multiple clips, each with its own Slice
+// Transform + SliceEdge pair, typically on one layer reserved for this.
 class SliceEdgePlugin : public CFFGLPlugin
 {
 public:
@@ -29,17 +25,9 @@ public:
 
 private:
 	void RegisterColorParam( unsigned int baseIndex, const char* label, const HSBAColor& defaultValue );
-	void RegisterSliceSlotParams( unsigned int baseIndex, int slotIndex, const SliceSlot& defaultValue );
 
 	ffglex::FFGLShader shader;
 	ffglex::FFGLScreenQuad quad;
-
-	// Cached uniform locations for the per-slot arrays, looked up once in
-	// InitGL so ProcessOpenGL never has to build a uniform name string or
-	// call glGetUniformLocation every frame.
-	GLint sliceEnabledLoc[ kSliceSlotCount ] = {};
-	GLint sliceMinLoc[ kSliceSlotCount ]     = {};
-	GLint sliceMaxLoc[ kSliceSlotCount ]     = {};
 
 	// Stored in real-world units (pixels); FFGL always gets/sets these as
 	// normalized [0,1] floats, mapped against each param's own display range.
@@ -51,17 +39,15 @@ private:
 	HSBAColor innerColor{ 0.0f, 0.0f, 0.0f, 0.0f };
 	float innerOpacity = 1.0f;
 
-	SliceSlot sliceSlots[ kSliceSlotCount ];
-
 	// EffectType: 0 = None (flat Edge Color), 1 = Rotating Rays, 2 = Side To
 	// Side, 3 = Up & Down, 4 = Chaser. Every non-None effect is masked to the
-	// edge band only (same mask Edge Color itself uses) -- it replaces what
-	// color the border draws with, it never fills the slice's interior.
+	// edge band only -- it replaces what color the border draws with, it
+	// never fills the slice's interior.
 	// Rotating Rays/Side To Side/Up & Down compute their coordinate from the
 	// fragment's absolute composition-space position (not per-slice-
-	// normalized), animated from the process-wide SharedClock, so every slice
-	// on every layer running this effect advances the same pattern in
-	// lockstep regardless of where each slice rectangle sits.
+	// normalized), animated from the process-wide SharedClock, so every
+	// slice on every layer running this effect advances the same pattern in
+	// lockstep regardless of where each slice sits or what shape it is.
 	int effectType = 0;
 	bool symmetry   = false;
 	HSBAColor effectColor1{ 0.0f, 0.0f, 1.0f, 1.0f };
