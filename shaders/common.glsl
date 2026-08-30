@@ -73,25 +73,25 @@ float marchToCrossing( sampler2D tex, vec2 uv, vec2 dir, vec2 texelSize, vec2 ma
 	return maxDist + 1.0;
 }
 
-// Marches outward in 8 directions, taking the nearest crossing. Returns a
-// texel-space signed distance to the alpha boundary: positive outside the
-// shape, negative inside.
+// Marches outward in the 4 cardinal directions, taking the nearest crossing.
+// Returns a texel-space signed distance to the alpha boundary: positive
+// outside the shape, negative inside. Cardinal-only (no diagonals) trades a
+// small accuracy loss right at corners of rotated/non-rectangular slices for
+// half the cost -- slices are axis-aligned rectangles in the overwhelmingly
+// common case (Slice Transform output), where 4 directions already find the
+// true nearest boundary everywhere except a few pixels at the corners.
 float alphaEdgeDistance( sampler2D tex, vec2 uv, vec2 texelSize, vec2 maxUV, float maxDist, float centerAlpha )
 {
 	bool inside = centerAlpha > kAlphaThreshold;
 	float best = maxDist + 1.0;
 
-	vec2 dirs[ 8 ];
+	vec2 dirs[ 4 ];
 	dirs[ 0 ] = vec2( 1.0, 0.0 );
 	dirs[ 1 ] = vec2( -1.0, 0.0 );
 	dirs[ 2 ] = vec2( 0.0, 1.0 );
 	dirs[ 3 ] = vec2( 0.0, -1.0 );
-	dirs[ 4 ] = normalize( vec2( 1.0, 1.0 ) );
-	dirs[ 5 ] = normalize( vec2( 1.0, -1.0 ) );
-	dirs[ 6 ] = normalize( vec2( -1.0, 1.0 ) );
-	dirs[ 7 ] = normalize( vec2( -1.0, -1.0 ) );
 
-	for( int d = 0; d < 8; ++d )
+	for( int d = 0; d < 4; ++d )
 		best = min( best, marchToCrossing( tex, uv, dirs[ d ], texelSize, maxUV, maxDist, centerAlpha ) );
 
 	return inside ? -best : best;
