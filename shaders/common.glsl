@@ -12,18 +12,46 @@ const float kAlphaThreshold = 0.02;
 float marchToCrossing( sampler2D tex, vec2 uv, vec2 dir, vec2 texelSize, float maxDist, float startAlpha )
 {
 	bool inside = startAlpha > kAlphaThreshold;
+
+	// Cheap pre-check: sample only the far end first. The vast majority of
+	// pixels in a typical frame sit deep inside or deep outside any slice
+	// shape, far from its border -- for those, this single extra fetch says
+	// "no crossing exists in this direction" and we skip the stepped search
+	// below entirely, instead of always walking the full maxDist regardless
+	// of locality (which is what made this effect expensive: every pixel,
+	// including background/empty ones, was paying the full worst case).
+	vec2 farUV = uv + dir * texelSize * maxDist;
+	bool farInside = texture( tex, farUV ).a > kAlphaThreshold;
+	if( farInside == inside )
+		return maxDist + 1.0;
+
+	// A real crossing exists somewhere along this ray -- step by 2 texels
+	// (half the fetches of stepping by 1) to find roughly where, then take
+	// one extra sample to refine to sub-texel accuracy.
 	float prevAlpha = startAlpha;
-	for( float step = 1.0; step <= maxDist; step += 1.0 )
+	float prevStep = 0.0;
+	for( float step = 2.0; step <= maxDist; step += 2.0 )
 	{
 		vec2 sampleUV = uv + dir * texelSize * step;
 		float a = texture( tex, sampleUV ).a;
 		bool crossed = inside ? ( a <= kAlphaThreshold ) : ( a > kAlphaThreshold );
 		if( crossed )
 		{
-			float t = clamp( ( kAlphaThreshold - prevAlpha ) / max( a - prevAlpha, 1e-5 ), 0.0, 1.0 );
-			return step - 1.0 + t;
+			float midStep = prevStep + 1.0;
+			vec2 midUV = uv + dir * texelSize * midStep;
+			float midAlpha = texture( tex, midUV ).a;
+			bool midCrossed = inside ? ( midAlpha <= kAlphaThreshold ) : ( midAlpha > kAlphaThreshold );
+
+			float lo = midCrossed ? prevStep : midStep;
+			float loAlpha = midCrossed ? prevAlpha : midAlpha;
+			float hi = midCrossed ? midStep : step;
+			float hiAlpha = midCrossed ? midAlpha : a;
+
+			float t = clamp( ( kAlphaThreshold - loAlpha ) / max( hiAlpha - loAlpha, 1e-5 ), 0.0, 1.0 );
+			return lo + t * ( hi - lo );
 		}
 		prevAlpha = a;
+		prevStep = step;
 	}
 	return maxDist + 1.0;
 }
