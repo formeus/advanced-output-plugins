@@ -21,20 +21,21 @@ constexpr unsigned int PT_INNER_S       = 8;
 constexpr unsigned int PT_INNER_B       = 9;
 constexpr unsigned int PT_INNER_A       = 10;
 constexpr unsigned int PT_INNER_OPACITY = 11;
+constexpr unsigned int PT_GLOW          = 12;
 
-constexpr unsigned int PT_EFFECT_TYPE      = 12;
-constexpr unsigned int PT_SYMMETRY         = 13;
-constexpr unsigned int PT_EFFECT1_H        = 14;
-constexpr unsigned int PT_EFFECT1_S        = 15;
-constexpr unsigned int PT_EFFECT1_B        = 16;
-constexpr unsigned int PT_EFFECT1_A        = 17;
-constexpr unsigned int PT_EFFECT2_H        = 18;
-constexpr unsigned int PT_EFFECT2_S        = 19;
-constexpr unsigned int PT_EFFECT2_B        = 20;
-constexpr unsigned int PT_EFFECT2_A        = 21;
-constexpr unsigned int PT_EFFECT_CYCLES    = 22;
-constexpr unsigned int PT_SPEED            = 23;
-constexpr unsigned int PT_REVERSE_ROTATION = 24;
+constexpr unsigned int PT_EFFECT_TYPE      = 13;
+constexpr unsigned int PT_SYMMETRY         = 14;
+constexpr unsigned int PT_EFFECT1_H        = 15;
+constexpr unsigned int PT_EFFECT1_S        = 16;
+constexpr unsigned int PT_EFFECT1_B        = 17;
+constexpr unsigned int PT_EFFECT1_A        = 18;
+constexpr unsigned int PT_EFFECT2_H        = 19;
+constexpr unsigned int PT_EFFECT2_S        = 20;
+constexpr unsigned int PT_EFFECT2_B        = 21;
+constexpr unsigned int PT_EFFECT2_A        = 22;
+constexpr unsigned int PT_EFFECT_CYCLES    = 23;
+constexpr unsigned int PT_SPEED            = 24;
+constexpr unsigned int PT_REVERSE_ROTATION = 25;
 
 constexpr float kEdgeWidthMinPx  = 0.0f;
 constexpr float kEdgeWidthMaxPx  = 10.0f;
@@ -115,8 +116,11 @@ SliceEdgePlugin::SliceEdgePlugin()
 	SetParamInfo( PT_INNER_OPACITY, "Inner Opacity", FF_TYPE_STANDARD, innerOpacity );
 	SetParamGroup( PT_INNER_OPACITY, "Inner" );
 
+	SetParamInfo( PT_GLOW, "Glow", FF_TYPE_STANDARD, glow );
+	SetParamGroup( PT_GLOW, "Edge" );
+
 	SetParamInfo( PT_EFFECT_TYPE, "Effect", FF_TYPE_OPTION, static_cast< float >( effectType ) );
-	SetParamElements( PT_EFFECT_TYPE, { "None", "Rotating Rays", "Side To Side", "Up & Down", "Chaser" }, { 0.0f, 1.0f, 2.0f, 3.0f, 4.0f }, false );
+	SetParamElements( PT_EFFECT_TYPE, { "None", "Rotating Rays", "Side To Side", "Up & Down", "Chaser", "Rainbow" }, { 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f }, false );
 	SetParamGroup( PT_EFFECT_TYPE, "Effect" );
 
 	SetParamInfo( PT_SYMMETRY, "Symmetry", FF_TYPE_BOOLEAN, symmetry );
@@ -226,6 +230,7 @@ FFResult SliceEdgePlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	shader.Set( "InnerColor", innerR, innerG, innerB, innerColor.a );
 
 	shader.Set( "InnerOpacity", innerOpacity );
+	shader.Set( "Glow", glow );
 
 	shader.Set( "EffectType", effectType );
 	shader.Set( "Symmetry", symmetry ? 1.0f : 0.0f );
@@ -296,6 +301,9 @@ FFResult SliceEdgePlugin::SetFloatParameter( unsigned int dwIndex, float value )
 		break;
 	case PT_INNER_OPACITY:
 		innerOpacity = value;
+		break;
+	case PT_GLOW:
+		glow = value;
 		break;
 	case PT_EFFECT_TYPE:
 		effectType = static_cast< int >( value + 0.5f );
@@ -371,6 +379,8 @@ float SliceEdgePlugin::GetFloatParameter( unsigned int index )
 		return innerColor.a;
 	case PT_INNER_OPACITY:
 		return innerOpacity;
+	case PT_GLOW:
+		return glow;
 	case PT_EFFECT_TYPE:
 		return static_cast< float >( effectType );
 	case PT_SYMMETRY:

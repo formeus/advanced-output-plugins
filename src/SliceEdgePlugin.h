@@ -38,11 +38,14 @@ private:
 	HSBAColor edgeColor{ 0.0f, 0.0f, 1.0f, 1.0f };
 	HSBAColor innerColor{ 0.0f, 0.0f, 0.0f, 0.0f };
 	float innerOpacity = 1.0f;
+	// Single-pass approximate glow: widens the edge band's outer falloff
+	// rather than a true blur pass (no extra FBOs/render passes needed).
+	float glow = 0.0f;
 
 	// EffectType: 0 = None (flat Edge Color), 1 = Rotating Rays, 2 = Side To
-	// Side, 3 = Up & Down, 4 = Chaser. Every non-None effect is masked to the
-	// edge band only -- it replaces what color the border draws with, it
-	// never fills the slice's interior.
+	// Side, 3 = Up & Down, 4 = Chaser, 5 = Rainbow. Every non-None effect is
+	// masked to the edge band only -- it replaces what color the border
+	// draws with, it never fills the slice's interior.
 	// Rotating Rays/Side To Side/Up & Down compute their coordinate from the
 	// fragment's absolute composition-space position (not per-slice-
 	// normalized), animated from the process-wide SharedClock, so every
