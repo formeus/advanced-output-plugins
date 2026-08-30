@@ -50,4 +50,20 @@ private:
 	float innerOpacity = 1.0f;
 
 	SliceSlot sliceSlots[ kSliceSlotCount ];
+
+	// InnerEdgeMode: 0 = Color, 1 = Effect.
+	int innerEdgeMode = 0;
+	// EffectType: 0 = Rotating Rays, 1 = Side To Side, 2 = Up & Down, 3 = Chaser.
+	// Side To Side / Up & Down are the "stripe across every slice" effect: since
+	// their coordinate is the fragment's absolute composition-space position
+	// (not normalized per-slice) and time comes from the process-wide
+	// SharedClock, every slice on every layer running this effect advances the
+	// same pattern in lockstep regardless of where each slice rectangle sits.
+	int effectType = 0;
+	bool symmetry   = false;
+	RGBAColor effectColor1{ 1.0f, 1.0f, 1.0f, 1.0f };
+	RGBAColor effectColor2{ 0.0f, 0.0f, 0.0f, 1.0f };
+	float effectCycles     = 4.0f;
+	float speed             = 1.0f;
+	bool reverseRotation    = false;
 };

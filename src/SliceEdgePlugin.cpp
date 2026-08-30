@@ -1,33 +1,53 @@
 #include "SliceEdgePlugin.h"
+#include "SharedClock.h"
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <cmath>
 
 using namespace ffglex;
 
 namespace
 {
-enum ParamType : FFUInt32
-{
-	PT_EDGE_WIDTH,
-	PT_OFFSET,
-	PT_SECOND_EDGE,
-	PT_EDGE_R,
-	PT_EDGE_G,
-	PT_EDGE_B,
-	PT_EDGE_A,
-	PT_INNER_R,
-	PT_INNER_G,
-	PT_INNER_B,
-	PT_INNER_A,
-	PT_INNER_OPACITY,
-	PT_SLICE_BASE,// slot i occupies [PT_SLICE_BASE + i*5, + 5)
-};
+constexpr unsigned int PT_EDGE_WIDTH    = 0;
+constexpr unsigned int PT_OFFSET        = 1;
+constexpr unsigned int PT_SECOND_EDGE   = 2;
+constexpr unsigned int PT_EDGE_R        = 3;
+constexpr unsigned int PT_EDGE_G        = 4;
+constexpr unsigned int PT_EDGE_B        = 5;
+constexpr unsigned int PT_EDGE_A        = 6;
+constexpr unsigned int PT_INNER_R       = 7;
+constexpr unsigned int PT_INNER_G       = 8;
+constexpr unsigned int PT_INNER_B       = 9;
+constexpr unsigned int PT_INNER_A       = 10;
+constexpr unsigned int PT_INNER_OPACITY = 11;
+
+constexpr unsigned int PT_SLICE_BASE = 12;// slot i occupies [PT_SLICE_BASE + i*5, +5)
+constexpr unsigned int PT_SLICE_END  = PT_SLICE_BASE + kSliceSlotCount * 5;// exclusive
+
+constexpr unsigned int PT_INNER_EDGE_MODE   = PT_SLICE_END + 0;
+constexpr unsigned int PT_EFFECT_TYPE       = PT_SLICE_END + 1;
+constexpr unsigned int PT_SYMMETRY          = PT_SLICE_END + 2;
+constexpr unsigned int PT_EFFECT1_R         = PT_SLICE_END + 3;
+constexpr unsigned int PT_EFFECT1_G         = PT_SLICE_END + 4;
+constexpr unsigned int PT_EFFECT1_B         = PT_SLICE_END + 5;
+constexpr unsigned int PT_EFFECT1_A         = PT_SLICE_END + 6;
+constexpr unsigned int PT_EFFECT2_R         = PT_SLICE_END + 7;
+constexpr unsigned int PT_EFFECT2_G         = PT_SLICE_END + 8;
+constexpr unsigned int PT_EFFECT2_B         = PT_SLICE_END + 9;
+constexpr unsigned int PT_EFFECT2_A         = PT_SLICE_END + 10;
+constexpr unsigned int PT_EFFECT_CYCLES     = PT_SLICE_END + 11;
+constexpr unsigned int PT_SPEED             = PT_SLICE_END + 12;
+constexpr unsigned int PT_REVERSE_ROTATION  = PT_SLICE_END + 13;
 
 constexpr float kEdgeWidthMinPx = 0.0f;
 constexpr float kEdgeWidthMaxPx = 64.0f;
 constexpr float kOffsetMinPx    = -32.0f;
 constexpr float kOffsetMaxPx    = 32.0f;
+constexpr float kEffectCyclesMin = 1.0f;
+constexpr float kEffectCyclesMax = 16.0f;
+constexpr float kSpeedMin        = 0.0f;
+constexpr float kSpeedMax        = 4.0f;
 
 float Normalize( float value, float lo, float hi )
 {
@@ -38,10 +58,6 @@ float Denormalize( float t, float lo, float hi )
 	return lo + t * ( hi - lo );
 }
 
-unsigned int SliceParamIndex( int slotIndex, int fieldOffset )
-{
-	return PT_SLICE_BASE + static_cast< unsigned int >( slotIndex ) * 5 + static_cast< unsigned int >( fieldOffset );
-}
 enum SliceField
 {
 	SF_ENABLED,
@@ -77,7 +93,7 @@ static CFFGLPluginInfo PluginInfo(
 	1,                                                                           // Plugin major version
 	0,                                                                           // Plugin minor version
 	FF_EFFECT,                                                                  // Plugin type
-	"Colors the border of up to 4 manually-positioned slice rectangles",       // Description
+	"Colors and animates the border of up to 4 manually-positioned slices",    // Description
 	"github.com/gregorkunc/resolume_plugin"                                    // About
 );
 
@@ -121,6 +137,40 @@ SliceEdgePlugin::SliceEdgePlugin()
 
 	for( int i = 0; i < kSliceSlotCount; ++i )
 		RegisterSliceSlotParams( PT_SLICE_BASE, i, sliceSlots[ i ] );
+
+	SetParamInfo( PT_INNER_EDGE_MODE, "Inner Edge Mode", FF_TYPE_OPTION, static_cast< float >( innerEdgeMode ) );
+	SetParamElements( PT_INNER_EDGE_MODE, { "Color", "Effect" }, { 0.0f, 1.0f }, false );
+	SetParamGroup( PT_INNER_EDGE_MODE, "Effect" );
+
+	SetParamInfo( PT_EFFECT_TYPE, "Effect", FF_TYPE_OPTION, static_cast< float >( effectType ) );
+	SetParamElements( PT_EFFECT_TYPE, { "Rotating Rays", "Side To Side", "Up & Down", "Chaser" }, { 0.0f, 1.0f, 2.0f, 3.0f }, false );
+	SetParamGroup( PT_EFFECT_TYPE, "Effect" );
+
+	SetParamInfo( PT_SYMMETRY, "Symmetry", FF_TYPE_BOOLEAN, symmetry );
+	SetParamGroup( PT_SYMMETRY, "Effect" );
+
+	RegisterColorParam( PT_EFFECT1_R, "Effect Color 1", effectColor1 );
+	SetParamGroup( PT_EFFECT1_R, "Effect" );
+	SetParamGroup( PT_EFFECT1_G, "Effect" );
+	SetParamGroup( PT_EFFECT1_B, "Effect" );
+	SetParamGroup( PT_EFFECT1_A, "Effect" );
+
+	RegisterColorParam( PT_EFFECT2_R, "Effect Color 2", effectColor2 );
+	SetParamGroup( PT_EFFECT2_R, "Effect" );
+	SetParamGroup( PT_EFFECT2_G, "Effect" );
+	SetParamGroup( PT_EFFECT2_B, "Effect" );
+	SetParamGroup( PT_EFFECT2_A, "Effect" );
+
+	SetParamInfo( PT_EFFECT_CYCLES, "Effect Cycles", FF_TYPE_INTEGER, Normalize( effectCycles, kEffectCyclesMin, kEffectCyclesMax ) );
+	SetParamRange( PT_EFFECT_CYCLES, kEffectCyclesMin, kEffectCyclesMax );
+	SetParamGroup( PT_EFFECT_CYCLES, "Effect" );
+
+	SetParamInfo( PT_SPEED, "Speed", FF_TYPE_STANDARD, Normalize( speed, kSpeedMin, kSpeedMax ) );
+	SetParamRange( PT_SPEED, kSpeedMin, kSpeedMax );
+	SetParamGroup( PT_SPEED, "Effect" );
+
+	SetParamInfo( PT_REVERSE_ROTATION, "Reverse Rotation", FF_TYPE_BOOLEAN, reverseRotation );
+	SetParamGroup( PT_REVERSE_ROTATION, "Effect" );
 
 	FFGLLog::LogToHost( "Created Slice Edge effect" );
 }
@@ -212,6 +262,17 @@ FFResult SliceEdgePlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	shader.Set( "InnerColor", innerColor.r, innerColor.g, innerColor.b, innerColor.a );
 	shader.Set( "InnerOpacity", innerOpacity );
 
+	shader.Set( "InnerEdgeMode", innerEdgeMode );
+	shader.Set( "EffectType", effectType );
+	shader.Set( "Symmetry", symmetry ? 1.0f : 0.0f );
+	shader.Set( "EffectColor1", effectColor1.r, effectColor1.g, effectColor1.b, effectColor1.a );
+	shader.Set( "EffectColor2", effectColor2.r, effectColor2.g, effectColor2.b, effectColor2.a );
+	shader.Set( "EffectCycles", effectCycles );
+	shader.Set( "EffectSpeed", speed * ( reverseRotation ? -1.0f : 1.0f ) );
+	// Wrapped so the float uniform keeps enough precision over a long VJ set;
+	// every effect turns this back into a phase via fract(time * speed).
+	shader.Set( "SharedTime", static_cast< float >( std::fmod( GetSharedClockSeconds(), 10000.0 ) ) );
+
 	for( int i = 0; i < kSliceSlotCount; ++i )
 	{
 		const SliceSlot& slot = sliceSlots[ i ];
@@ -242,13 +303,11 @@ FFResult SliceEdgePlugin::DeInitGL()
 
 FFResult SliceEdgePlugin::SetFloatParameter( unsigned int dwIndex, float value )
 {
-	if( dwIndex >= PT_SLICE_BASE )
+	if( dwIndex >= PT_SLICE_BASE && dwIndex < PT_SLICE_END )
 	{
 		unsigned int local = dwIndex - PT_SLICE_BASE;
 		int slotIndex       = static_cast< int >( local / 5 );
 		int field            = static_cast< int >( local % 5 );
-		if( slotIndex < 0 || slotIndex >= kSliceSlotCount )
-			return FF_FAIL;
 
 		SliceSlot& slot = sliceSlots[ slotIndex ];
 		switch( field )
@@ -312,6 +371,48 @@ FFResult SliceEdgePlugin::SetFloatParameter( unsigned int dwIndex, float value )
 	case PT_INNER_OPACITY:
 		innerOpacity = value;
 		break;
+	case PT_INNER_EDGE_MODE:
+		innerEdgeMode = static_cast< int >( value + 0.5f );
+		break;
+	case PT_EFFECT_TYPE:
+		effectType = static_cast< int >( value + 0.5f );
+		break;
+	case PT_SYMMETRY:
+		symmetry = value != 0.0f;
+		break;
+	case PT_EFFECT1_R:
+		effectColor1.r = value;
+		break;
+	case PT_EFFECT1_G:
+		effectColor1.g = value;
+		break;
+	case PT_EFFECT1_B:
+		effectColor1.b = value;
+		break;
+	case PT_EFFECT1_A:
+		effectColor1.a = value;
+		break;
+	case PT_EFFECT2_R:
+		effectColor2.r = value;
+		break;
+	case PT_EFFECT2_G:
+		effectColor2.g = value;
+		break;
+	case PT_EFFECT2_B:
+		effectColor2.b = value;
+		break;
+	case PT_EFFECT2_A:
+		effectColor2.a = value;
+		break;
+	case PT_EFFECT_CYCLES:
+		effectCycles = Denormalize( value, kEffectCyclesMin, kEffectCyclesMax );
+		break;
+	case PT_SPEED:
+		speed = Denormalize( value, kSpeedMin, kSpeedMax );
+		break;
+	case PT_REVERSE_ROTATION:
+		reverseRotation = value != 0.0f;
+		break;
 	default:
 		return FF_FAIL;
 	}
@@ -321,13 +422,11 @@ FFResult SliceEdgePlugin::SetFloatParameter( unsigned int dwIndex, float value )
 
 float SliceEdgePlugin::GetFloatParameter( unsigned int index )
 {
-	if( index >= PT_SLICE_BASE )
+	if( index >= PT_SLICE_BASE && index < PT_SLICE_END )
 	{
 		unsigned int local = index - PT_SLICE_BASE;
 		int slotIndex       = static_cast< int >( local / 5 );
 		int field            = static_cast< int >( local % 5 );
-		if( slotIndex < 0 || slotIndex >= kSliceSlotCount )
-			return 0.0f;
 
 		const SliceSlot& slot = sliceSlots[ slotIndex ];
 		switch( field )
@@ -372,6 +471,34 @@ float SliceEdgePlugin::GetFloatParameter( unsigned int index )
 		return innerColor.a;
 	case PT_INNER_OPACITY:
 		return innerOpacity;
+	case PT_INNER_EDGE_MODE:
+		return static_cast< float >( innerEdgeMode );
+	case PT_EFFECT_TYPE:
+		return static_cast< float >( effectType );
+	case PT_SYMMETRY:
+		return symmetry ? 1.0f : 0.0f;
+	case PT_EFFECT1_R:
+		return effectColor1.r;
+	case PT_EFFECT1_G:
+		return effectColor1.g;
+	case PT_EFFECT1_B:
+		return effectColor1.b;
+	case PT_EFFECT1_A:
+		return effectColor1.a;
+	case PT_EFFECT2_R:
+		return effectColor2.r;
+	case PT_EFFECT2_G:
+		return effectColor2.g;
+	case PT_EFFECT2_B:
+		return effectColor2.b;
+	case PT_EFFECT2_A:
+		return effectColor2.a;
+	case PT_EFFECT_CYCLES:
+		return Normalize( effectCycles, kEffectCyclesMin, kEffectCyclesMax );
+	case PT_SPEED:
+		return Normalize( speed, kSpeedMin, kSpeedMax );
+	case PT_REVERSE_ROTATION:
+		return reverseRotation ? 1.0f : 0.0f;
 	}
 
 	return 0.0f;

@@ -6,6 +6,15 @@ uniform vec4 EdgeColor;
 uniform vec4 InnerColor;
 uniform float InnerOpacity;
 
+uniform int InnerEdgeMode;// 0 = Color, 1 = Effect
+uniform int EffectType;   // 0 = Rotating Rays, 1 = Side To Side, 2 = Up & Down, 3 = Chaser
+uniform float Symmetry;
+uniform vec4 EffectColor1;
+uniform vec4 EffectColor2;
+uniform float EffectCycles;
+uniform float EffectSpeed;
+uniform float SharedTime;
+
 uniform float SliceEnabled[ 4 ];
 uniform vec2 SliceMin[ 4 ];
 uniform vec2 SliceMax[ 4 ];
@@ -13,6 +22,13 @@ uniform vec2 SliceMax[ 4 ];
 in vec2 uv;
 
 out vec4 fragColor;
+
+const float TAU = 6.28318530718;
+
+float wavePattern( float coordinate01, float cycles, float phaseTime )
+{
+	return fract( coordinate01 * cycles + phaseTime );
+}
 
 void main()
 {
@@ -25,12 +41,19 @@ void main()
 	float edgeCoverage = 0.0;
 	float insideAny = 0.0;
 
+	bool wantChaser = ( InnerEdgeMode == 1 && EffectType == 3 );
+	vec3 chaserEdgeRGB = EdgeColor.rgb;
+	float chaserActive = 0.0;
+
 	for( int i = 0; i < 4; ++i )
 	{
 		if( SliceEnabled[ i ] < 0.5 )
 			continue;
 
-		float dist = rectSDFPixels( pixelPos, SliceMin[ i ], SliceMax[ i ] );
+		vec2 rMin = SliceMin[ i ];
+		vec2 rMax = SliceMax[ i ];
+
+		float dist = rectSDFPixels( pixelPos, rMin, rMax );
 
 		float band1 = 1.0 - smoothstep( halfWidth - 1.0, halfWidth + 1.0, abs( dist - OffsetPx ) );
 		float band2 = SecondEdge * ( 1.0 - smoothstep( halfWidth - 1.0, halfWidth + 1.0, abs( dist - offset2 ) ) );
@@ -39,16 +62,97 @@ void main()
 
 		edgeCoverage = max( edgeCoverage, bandI );
 		insideAny = max( insideAny, insideI );
+
+		// Chaser: a traveling comet along THIS slice's own perimeter (unlike
+		// the other effects it's intentionally per-slice/local, since its
+		// whole purpose is tracing one shape's own border). All slices still
+		// animate in lockstep because they all read the same SharedTime.
+		if( wantChaser && bandI > 0.001 )
+		{
+			vec2 size = max( rMax - rMin, vec2( 1.0 ) );
+			float perim = max( 2.0 * ( size.x + size.y ), 1.0 );
+			vec2 p = clamp( pixelPos, rMin, rMax );
+
+			float dBottom = abs( p.y - rMin.y );
+			float dTop = abs( p.y - rMax.y );
+			float dLeft = abs( p.x - rMin.x );
+			float dRight = abs( p.x - rMax.x );
+			float m = min( min( dBottom, dTop ), min( dLeft, dRight ) );
+
+			float tPerim;
+			if( m == dBottom )
+				tPerim = p.x - rMin.x;
+			else if( m == dRight )
+				tPerim = size.x + ( p.y - rMin.y );
+			else if( m == dTop )
+				tPerim = size.x + size.y + ( rMax.x - p.x );
+			else
+				tPerim = 2.0 * size.x + size.y + ( rMax.y - p.y );
+			tPerim = clamp( tPerim, 0.0, perim ) / perim;
+
+			float chasePhase = wavePattern( tPerim, EffectCycles, SharedTime * EffectSpeed );
+			float comet = 1.0 - smoothstep( 0.0, 0.12, min( chasePhase, 1.0 - chasePhase ) );
+			vec3 chaseColor = mix( EffectColor2.rgb, EffectColor1.rgb, comet );
+
+			chaserEdgeRGB = mix( chaserEdgeRGB, chaseColor, bandI );
+			chaserActive = max( chaserActive, bandI );
+		}
 	}
 
 	edgeCoverage = clamp( edgeCoverage, 0.0, 1.0 );
 	float interiorCoverage = insideAny * ( 1.0 - edgeCoverage );
 
-	vec3 edgeRGB = EdgeColor.rgb * EdgeColor.a;
-	vec3 innerRGB = InnerColor.rgb * InnerColor.a * InnerOpacity;
-	float innerA = InnerColor.a * InnerOpacity;
+	vec3 finalEdgeRGB = wantChaser ? mix( EdgeColor.rgb, chaserEdgeRGB, chaserActive ) : EdgeColor.rgb;
 
-	vec3 outRGB = edgeRGB * edgeCoverage + innerRGB * interiorCoverage;
+	vec3 innerRGB;
+	float innerA;
+
+	if( InnerEdgeMode == 1 && EffectType != 3 )
+	{
+		// Rotating Rays / Side To Side / Up & Down: driven by this fragment's
+		// absolute composition-space position, not a per-slice-normalized
+		// coordinate. Combined with the shared SharedTime clock, every slice
+		// on every layer running this effect shows one continuous pattern in
+		// sync, regardless of where each slice rectangle is positioned or
+		// sized -- this is what makes "Side To Side"/"Up & Down" already work
+		// as a single stripe crossing every slice.
+		float coordinate;
+		if( EffectType == 0 )
+		{
+			vec2 center = CanvasSizePx * 0.5;
+			vec2 rel = pixelPos - center;
+			float angle = atan( rel.y, rel.x );
+			if( Symmetry > 0.5 )
+				angle = abs( angle );
+			coordinate = angle / TAU + 0.5;
+		}
+		else if( EffectType == 1 )
+		{
+			coordinate = pixelPos.x / max( CanvasSizePx.x, 1.0 );
+			if( Symmetry > 0.5 )
+				coordinate = abs( coordinate - 0.5 ) * 2.0;
+		}
+		else
+		{
+			coordinate = pixelPos.y / max( CanvasSizePx.y, 1.0 );
+			if( Symmetry > 0.5 )
+				coordinate = abs( coordinate - 0.5 ) * 2.0;
+		}
+
+		float pattern = wavePattern( coordinate, EffectCycles, SharedTime * EffectSpeed );
+		float mixT = smoothstep( 0.48, 0.52, pattern );
+		innerRGB = mix( EffectColor1.rgb, EffectColor2.rgb, mixT ) * InnerOpacity;
+		innerA = InnerOpacity;
+	}
+	else
+	{
+		// Color mode, and Chaser's interior fill (its own animated color
+		// lives on the edge stroke computed above).
+		innerRGB = InnerColor.rgb * InnerColor.a * InnerOpacity;
+		innerA = InnerColor.a * InnerOpacity;
+	}
+
+	vec3 outRGB = finalEdgeRGB * EdgeColor.a * edgeCoverage + innerRGB * interiorCoverage;
 	float outA = EdgeColor.a * edgeCoverage + innerA * interiorCoverage;
 
 	fragColor = vec4( outRGB, outA );
