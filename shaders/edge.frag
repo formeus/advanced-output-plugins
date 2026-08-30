@@ -8,7 +8,6 @@ uniform float SecondEdge;
 uniform vec4 EdgeColor;
 uniform vec4 InnerColor;
 uniform float InnerOpacity;
-uniform int BlendMode;
 
 uniform int EffectType;// 0 = None, 1 = Rotating Rays, 2 = Side To Side, 3 = Up & Down, 4 = Chaser
 uniform float Symmetry;
@@ -169,11 +168,8 @@ void main()
 	// ever projects through the union of the user's slice rectangles.
 	float maskA = srcA * insideAny;
 
-	vec3 edgeBlended = blendColor( srcRGB, finalEdgeRGB, BlendMode );
-	vec3 edgeOutRGB = mix( srcRGB, edgeBlended, EdgeColor.a );
-
-	vec3 innerBlended = blendColor( srcRGB, InnerColor.rgb, BlendMode );
-	vec3 innerOutRGB = mix( srcRGB, innerBlended, InnerColor.a * InnerOpacity );
+	vec3 edgeOutRGB = mix( srcRGB, finalEdgeRGB, EdgeColor.a );
+	vec3 innerOutRGB = mix( srcRGB, InnerColor.rgb, InnerColor.a * InnerOpacity );
 
 	vec3 outRGB = mix( innerOutRGB, edgeOutRGB, edgeCoverage );
 

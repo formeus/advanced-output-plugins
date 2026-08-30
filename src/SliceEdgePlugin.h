@@ -53,11 +53,6 @@ private:
 
 	SliceSlot sliceSlots[ kSliceSlotCount ];
 
-	// BlendMode controls how the edge/interior color combines with the
-	// original clip pixel underneath: 0 Normal, 1 Add, 2 Multiply, 3 Screen,
-	// 4 Difference, 5 Overlay.
-	int blendMode = 0;
-
 	// EffectType: 0 = None (flat Edge Color), 1 = Rotating Rays, 2 = Side To
 	// Side, 3 = Up & Down, 4 = Chaser. Every non-None effect is masked to the
 	// edge band only (same mask Edge Color itself uses) -- it replaces what

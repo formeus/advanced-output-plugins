@@ -21,9 +21,8 @@ constexpr unsigned int PT_INNER_S       = 8;
 constexpr unsigned int PT_INNER_B       = 9;
 constexpr unsigned int PT_INNER_A       = 10;
 constexpr unsigned int PT_INNER_OPACITY = 11;
-constexpr unsigned int PT_BLEND_MODE    = 12;
 
-constexpr unsigned int PT_SLICE_BASE = 13;// slot i occupies [PT_SLICE_BASE + i*5, +5)
+constexpr unsigned int PT_SLICE_BASE = 12;// slot i occupies [PT_SLICE_BASE + i*5, +5)
 constexpr unsigned int PT_SLICE_END  = PT_SLICE_BASE + kSliceSlotCount * 5;// exclusive
 
 constexpr unsigned int PT_EFFECT_TYPE       = PT_SLICE_END + 0;
@@ -131,10 +130,6 @@ SliceEdgePlugin::SliceEdgePlugin()
 
 	SetParamInfo( PT_INNER_OPACITY, "Inner Opacity", FF_TYPE_STANDARD, innerOpacity );
 	SetParamGroup( PT_INNER_OPACITY, "Inner" );
-
-	SetParamInfo( PT_BLEND_MODE, "Blend Mode", FF_TYPE_OPTION, static_cast< float >( blendMode ) );
-	SetParamElements( PT_BLEND_MODE, { "Normal", "Add", "Multiply", "Screen", "Difference", "Overlay" }, { 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f }, false );
-	SetParamGroup( PT_BLEND_MODE, "Edge" );
 
 	// Reasonable non-overlapping defaults so the effect shows something
 	// sensible (a left/right split) before the user dials in their own rects.
@@ -286,7 +281,6 @@ FFResult SliceEdgePlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	shader.Set( "InnerColor", innerR, innerG, innerB, innerColor.a );
 
 	shader.Set( "InnerOpacity", innerOpacity );
-	shader.Set( "BlendMode", blendMode );
 
 	shader.Set( "EffectType", effectType );
 	shader.Set( "Symmetry", symmetry ? 1.0f : 0.0f );
@@ -403,9 +397,6 @@ FFResult SliceEdgePlugin::SetFloatParameter( unsigned int dwIndex, float value )
 	case PT_INNER_OPACITY:
 		innerOpacity = value;
 		break;
-	case PT_BLEND_MODE:
-		blendMode = static_cast< int >( value + 0.5f );
-		break;
 	case PT_EFFECT_TYPE:
 		effectType = static_cast< int >( value + 0.5f );
 		break;
@@ -503,8 +494,6 @@ float SliceEdgePlugin::GetFloatParameter( unsigned int index )
 		return innerColor.a;
 	case PT_INNER_OPACITY:
 		return innerOpacity;
-	case PT_BLEND_MODE:
-		return static_cast< float >( blendMode );
 	case PT_EFFECT_TYPE:
 		return static_cast< float >( effectType );
 	case PT_SYMMETRY:
