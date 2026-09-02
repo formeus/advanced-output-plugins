@@ -1,0 +1,68 @@
+cmake_minimum_required(VERSION 3.21)
+project(Bumper CXX)
+
+if(NOT APPLE)
+    message(FATAL_ERROR "Bumper currently only targets macOS (FFGL .bundle build).")
+endif()
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# Bumper is a standalone project (its own CMAKE_SOURCE_DIR), sharing only the
+# repo-root FFGL SDK/tooling with the sibling plugins -- not each other's
+# plugin code. REPO_ROOT is the one indirection needed to reach those.
+set(REPO_ROOT "${CMAKE_SOURCE_DIR}/..")
+
+# FFGL SDK example plugins are not built: FFGL_BUILD_EXAMPLE_PLUGINS defaults to OFF
+# automatically here because we're including the SDK as a subdirectory of our own
+# project (CMAKE_SOURCE_DIR != vendor/ffgl's CMAKE_CURRENT_SOURCE_DIR).
+add_subdirectory("${REPO_ROOT}/vendor/ffgl" "${CMAKE_BINARY_DIR}/vendor-ffgl")
+
+add_library(Bumper MODULE
+    src/BumperPlugin.h
+    src/BumperPlugin.cpp
+    src/ScreenSetupParser.h
+    src/ScreenSetupParser.cpp
+    src/SequenceFileParser.h
+    src/SequenceFileParser.cpp
+    vendor/tinyxml2/tinyxml2.h
+    vendor/tinyxml2/tinyxml2.cpp
+)
+
+target_link_libraries(Bumper PRIVATE
+    ffgl::sdk
+    "-framework OpenGL"
+    "-framework CoreFoundation"
+)
+
+target_include_directories(Bumper PRIVATE
+    "${CMAKE_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/vendor/tinyxml2"
+)
+
+# Dev-loop shader loading: read straight from disk so edits show up on the
+# next build without a re-embed step, same convention as Chaser.
+target_compile_definitions(Bumper PRIVATE
+    BUMPER_SHADER_DIR="${CMAKE_SOURCE_DIR}/shaders"
+)
+
+set_target_properties(Bumper PROPERTIES
+    BUNDLE TRUE
+    BUNDLE_EXTENSION "bundle"
+    OUTPUT_NAME "Bumper"
+    PREFIX ""
+    MACOSX_BUNDLE_INFO_PLIST "${REPO_ROOT}/cmake/Info.plist.in"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "com.gregorkunc.bumper"
+    MACOSX_BUNDLE_BUNDLE_NAME "Bumper"
+    MACOSX_BUNDLE_BUNDLE_VERSION "1.0"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0"
+)
+
+# Dev-loop install target: symlinks the built .bundle into Resolume's
+# "Extra Effects" folder so `cmake --build build --target install_dev`
+# is all that's needed between edit/build/test cycles.
+add_custom_target(install_dev
+    COMMAND "${REPO_ROOT}/scripts/install_dev.sh" "$<TARGET_BUNDLE_DIR:Bumper>"
+    DEPENDS Bumper
+    COMMENT "Symlinking Bumper.bundle into ~/Documents/Resolume/Extra Effects"
+)

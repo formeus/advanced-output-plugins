@@ -8,10 +8,15 @@ endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# SliceEdge is a standalone project (its own CMAKE_SOURCE_DIR), sharing only
+# the repo-root FFGL SDK/tooling with the Chaser plugin -- not each other's
+# plugin code. REPO_ROOT is the one indirection needed to reach those.
+set(REPO_ROOT "${CMAKE_SOURCE_DIR}/..")
+
 # FFGL SDK example plugins are not built: FFGL_BUILD_EXAMPLE_PLUGINS defaults to OFF
 # automatically here because we're including the SDK as a subdirectory of our own
 # project (CMAKE_SOURCE_DIR != vendor/ffgl's CMAKE_CURRENT_SOURCE_DIR).
-add_subdirectory(vendor/ffgl)
+add_subdirectory("${REPO_ROOT}/vendor/ffgl" "${CMAKE_BINARY_DIR}/vendor-ffgl")
 
 add_library(SliceEdge MODULE
     src/SliceEdgePlugin.h
@@ -43,7 +48,7 @@ set_target_properties(SliceEdge PROPERTIES
     BUNDLE_EXTENSION "bundle"
     OUTPUT_NAME "SliceEdge"
     PREFIX ""
-    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/cmake/Info.plist.in"
+    MACOSX_BUNDLE_INFO_PLIST "${REPO_ROOT}/cmake/Info.plist.in"
     MACOSX_BUNDLE_GUI_IDENTIFIER "com.gregorkunc.sliceedge"
     MACOSX_BUNDLE_BUNDLE_NAME "SliceEdge"
     MACOSX_BUNDLE_BUNDLE_VERSION "1.0"
@@ -54,7 +59,7 @@ set_target_properties(SliceEdge PROPERTIES
 # "Extra Effects" folder so `cmake --build build --target install_dev`
 # is all that's needed between edit/build/test cycles.
 add_custom_target(install_dev
-    COMMAND "${CMAKE_SOURCE_DIR}/scripts/install_dev.sh" "$<TARGET_BUNDLE_DIR:SliceEdge>"
+    COMMAND "${REPO_ROOT}/scripts/install_dev.sh" "$<TARGET_BUNDLE_DIR:SliceEdge>"
     DEPENDS SliceEdge
     COMMENT "Symlinking SliceEdge.bundle into ~/Documents/Resolume/Extra Effects"
 )

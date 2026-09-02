@@ -1,3 +1,12 @@
 [submodule "vendor/ffgl"]
 	path = vendor/ffgl
 	url = https://github.com/resolume/ffgl.git
+[submodule "Chaser/vendor/tinyxml2"]
+	path = Chaser/vendor/tinyxml2
+	url = https://github.com/leethomason/tinyxml2.git
+[submodule "Bumper/vendor/tinyxml2"]
+	path = Bumper/vendor/tinyxml2
+	url = https://github.com/leethomason/tinyxml2.git
+[submodule "Random/vendor/tinyxml2"]
+	path = Random/vendor/tinyxml2
+	url = https://github.com/leethomason/tinyxml2.git
