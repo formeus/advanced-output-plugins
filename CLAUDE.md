@@ -60,9 +60,23 @@ Only things that are **tooling/SDK, not plugin code**:
   that symlinks a built `.bundle` into
   `~/Documents/Resolume/Extra Effects/`.
 
-Both plugins reference these via a relative `${CMAKE_SOURCE_DIR}/..` path
-from inside their own `CMakeLists.txt` (see `REPO_ROOT` in each). Nothing
-else is shared — no shared `src/`, no unifying top-level CMakeLists.txt.
+Each plugin reaches these via a relative `${CMAKE_SOURCE_DIR}/..` path from
+inside its own `CMakeLists.txt` (see `REPO_ROOT` in each). Nothing else is
+shared — no shared `src/`, no unifying top-level CMakeLists.txt.
+
+**tinyxml2 is not shared either**, and the three XML-reading plugins don't
+even agree on how to vendor it: `Chaser/`, `Bumper/` and `Random/` each carry
+their own `vendor/tinyxml2` **git submodule** (three separate `.gitmodules`
+entries, all pinned to the same commit), while `Outliner/` carries
+`tinyxml2.{h,cpp}` as **two plain files** committed directly. Both work; the
+difference is only that Outliner was built later and the copied pair is the
+same independence principle taken one step further. Don't "tidy" them into
+agreement — that is the shared library that was already rejected, wearing a
+different hat.
+
+A clone therefore needs `--recurse-submodules` (or
+`git submodule update --init --recursive`). Without it, CMake cannot
+configure *any* plugin, because `vendor/ffgl` is empty.
 
 ## Build all
 
@@ -82,6 +96,33 @@ cmake --build Random/build --target install_dev
 cmake -S Outliner -B Outliner/build
 cmake --build Outliner/build --target install_dev
 ```
+
+## `README.md` vs the `CLAUDE.md` files
+
+There are now two kinds of documentation here and they are **not**
+interchangeable:
+
+- **`README.md`** (repo root) is for a person arriving cold: what the five
+  plugins are, requirements, how to build, what each parameter does, how to
+  install and drive the Sequence Editor. It states *what is true*, not how it
+  was arrived at.
+- **`CLAUDE.md`** (root and one per plugin) is the reasoning: why a decision
+  went the way it did, which plausible alternative was rejected and on what
+  evidence, and above all the traps — the failures that look like something
+  else. None of that belongs in the README.
+
+The overlap is deliberate but small. Three things are repeated into the
+README because a user hits them early and cannot deduce them: the Advanced
+Output `presetFile` pointer, that disk-loaded shaders reload only at instance
+load, and that Panel Size X/Y is one panel in pixels rather than a count.
+
+**Keep the README honest when the code changes.** It contains facts pulled
+out of the source — parameter lists from each plugin's `PT_` constants, paths
+from `server.py`, the rescan wording from `install_dev.sh`'s own output, the
+port from `chaser-editor`. Adding or renaming a parameter, moving a path, or
+changing a default makes it wrong, and unlike a `CLAUDE.md` note nobody will
+notice. Check it against the source rather than from memory — that is how it
+was written.
 
 ## Advanced Output XML: follow `presetFile`
 
@@ -147,13 +188,36 @@ sidebar runs it on demand. See `Chaser/CLAUDE.md` → "Position anchors".
 Note that this remap is legitimately a no-op when slices only nudged and none
 swapped places — a no-op there is the *correct* answer, not a failure.
 
+The same canvas has a second mode: **Pixelmap**, which draws every slice as
+an LED test card and exports the wall as a PNG. It touches no plugin — it is
+an image made in a browser and written to disk. `SLICE_DEFAULTS` in
+`static/pixelmap.js` is deliberately **the user's own working setup**, not
+neutral house style, so every new project starts out looking like his current
+one; the harness must therefore pin its own baseline rather than assert those
+values. See `Chaser/CLAUDE.md` → the pixelmap sections.
+
 Read `Chaser/CLAUDE.md` → "Launching the editor" before touching any of it.
-Two non-obvious constraints are load-bearing: the bundle executable **must**
-be a compiled binary (a shell script gets denied by TCC on `~/Documents`
-with no prompt, and would have no Dock icon), and the `WKUIDelegate`
-alert/confirm/prompt methods **must** stay implemented or half the editor's
-buttons silently do nothing. That file also records two testing traps that
-produce convincing false negatives.
+Two non-obvious constraints are load-bearing:
+
+- The bundle executable **must** be a compiled binary. A shell script gets
+  denied by TCC on `~/Documents` with no prompt, and would have no Dock icon.
+- All four `WKUIDelegate` methods **must** stay implemented. Unimplemented,
+  `alert`/`confirm`/`prompt` are no-ops that make half the editor's buttons
+  do nothing, and a missing `runOpenPanelWithParameters` means the Logo
+  button never opens a file picker — which presented as "I can't upload the
+  logo" and looked like a server bug. Its Cancel must hand back `nil`, not
+  `@[]`, or reselecting the same file fires no change event.
+
+File drops are swallowed at **window** level, not on the canvas: a drop the
+page doesn't handle makes the web view navigate to the file, replacing the
+editor with a bare image and no way back except relaunching.
+
+**Debugging rule:** when something in that window does nothing *at all*,
+suspect a missing `WKUIDelegate` method before the JS. Check the server first
+— an untouched `ChaserAssets` proves the request never left the window.
+
+`Chaser/CLAUDE.md` also records several testing traps that produce convincing
+false negatives.
 
 ## Communication norms (applies to all plugins)
 
@@ -176,3 +240,9 @@ produce convincing false negatives.
   question is host-specific.
 - Commit with detailed messages explaining the *why*, matching the existing
   `git log` style.
+- **"Commit this" means this, not everything staged.** Work sits staged in
+  the index here for long stretches — the whole five-plugin restructure was
+  staged and uncommitted across several sessions. `git add -A && git commit`
+  would bundle it with whatever was just finished. Split by subject instead
+  and use a pathspec-limited commit (`git commit -- <paths>`) so unrelated
+  staged work stays where it is, and say plainly what was left out.

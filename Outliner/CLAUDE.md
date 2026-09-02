@@ -201,6 +201,14 @@ from `../SliceEdge/`, and the effect functions in `shaders/outliner.frag` from
 Bumper/Random (see `../Bumper/CLAUDE.md` for why). **A fix to the
 ScreenSetup parsing now has to be applied to four copies**, not three.
 
+**tinyxml2 is vendored differently here**, and that is not an oversight.
+`Chaser/`, `Bumper/` and `Random/` each carry it as their own git submodule;
+this folder carries `vendor/tinyxml2/tinyxml2.{h,cpp}` as two plain committed
+files. It is two files, so a submodule buys nothing but a clone step that can
+fail, and it makes this plugin buildable from a plain zip of the folder plus
+`vendor/ffgl`. Don't convert it to a submodule for consistency's sake —
+consistency across the five is exactly what this repo trades away on purpose.
+
 ## Build / install / test loop
 
 Run from **inside this folder** (its own CMake project root):
