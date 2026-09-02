@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chaser Sequence Editor</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<!-- Toolbar is now about the PROJECT, not the sequence: which wall you're
+     working on, and pulling its slice layout in from Arena. Sequences moved
+     to the sidebar list. -->
+<div id="toolbar">
+	<span class="toolbar-label">Project</span>
+	<select id="projectSelect" title="Each project keeps its own slice layout, sequences and hidden slices"></select>
+	<button id="newProjectBtn" title="New project — snapshots Arena's current output">+ New</button>
+	<button id="renameProjectBtn">Rename</button>
+	<button id="deleteProjectBtn">Delete</button>
+
+	<!-- Whether this project appears in the plugins' Project dropdown.
+	     Resolume draws an option parameter as a row of segments while they
+	     fit, so a dozen projects becomes an unreadable row of slivers —
+	     untick the walls you're not using today. ◉/○ in the dropdown above
+	     shows the state of every project at a glance. -->
+	<label id="exposeLabel" title="Offer this project in the plugins' Project dropdown">
+		<input type="checkbox" id="exposeCheckbox">
+		In plugins
+		<span id="exposeInfo"></span>
+	</label>
+
+	<span class="toolbar-sep"></span>
+
+	<!-- Where this project's slices come from: Resolume's live Advanced
+	     Output, or one of the screen setups saved from Output > Save Screen
+	     Setup. Picking a saved one means you never have to load it in Arena
+	     first. -->
+	<span class="toolbar-label">Slices from</span>
+	<select id="sourceSelect" title="Live Advanced Output, or a saved screen setup preset"></select>
+
+	<!-- Pulls that source into THIS project. The dot lights up when the
+	     source file has changed since the last pull. -->
+	<button id="refreshBtn" title="Re-read slices from the selected source">
+		<span id="refreshDot" class="dot"></span>&#8635; Refresh
+	</button>
+	<span id="captureInfo"></span>
+
+	<span id="savedIndicator">Saved</span>
+</div>
+
+<!-- Second toolbar row: what the canvas is FOR. Sequences is the chase
+     builder; Pixelmap draws the same slices as LED test cards and exports
+     them as PNGs. Same project, same slice layout, same state file. -->
+<div id="modeBar">
+	<button id="modeSequencesBtn" class="mode-btn current">Sequences</button>
+	<button id="modePixelmapBtn" class="mode-btn">Pixelmap</button>
+
+	<span class="pixelmap-only toolbar-sep"></span>
+
+	<!-- Input draws into the composition (InputRect); Output draws into each
+	     physical screen (OutputRect), which can be a different resolution
+	     entirely. -->
+	<span class="pixelmap-only toolbar-label">Map</span>
+	<select id="viewSelect" class="pixelmap-only" title="Input = composition map, Output = physical screen map">
+		<option value="input">Input</option>
+		<option value="output">Output</option>
+	</select>
+
+	<!-- Only appears when the Output really is more than one screen. -->
+	<span id="screenSelectWrap" class="pixelmap-only">
+		<span class="toolbar-label">Screen</span>
+		<select id="screenSelect"></select>
+	</span>
+
+	<button id="setFolderBtn" class="pixelmap-only" title="Where the exported PNGs go">Set Folder</button>
+	<button id="savePixelmapBtn" class="pixelmap-only" title="Export PNG — one per screen in Output view">Save</button>
+	<span id="exportInfo" class="pixelmap-only"></span>
+</div>
+
+<div id="main">
+	<canvas id="stageCanvas"></canvas>
+
+	<!-- Pixelmap inspector. Generated entirely from PIXELMAP_SCHEMA in
+	     pixelmap.js — Project applies to every screen, the rest to the
+	     selected slice(s), or to the defaults when nothing is selected. -->
+	<aside id="inspector"></aside>
+
+	<aside id="sidebar">
+		<!-- Sequences. Only the ones you build by hand appear here; the
+		     generated patterns (L-R, PINGPONG, ODD/EVEN, CENTER OUT, RND)
+		     are maintained automatically and only ever show up in Resolume's
+		     own Sequence dropdown. -->
+		<div class="sidebar-head">
+			<span>Sequences</span>
+			<!-- Manual re-run of the same remap that a Refresh offers, for
+			     when you want it after the fact (or for sequences authored
+			     before positions were recorded at all). -->
+			<button id="remapBtn" class="head-btn" title="Recalculate sequences for the current slice positions">⟳</button>
+			<button id="newSequenceBtn" class="head-btn" title="New sequence">+</button>
+		</div>
+		<ul id="sequenceList"></ul>
+		<div class="sidebar-note" id="generatedNote"></div>
+
+		<!-- Slice list. Hiding a slice here removes it from the plugins
+		     entirely: it is never lit, and it also stops taking part in the
+		     point-in-quad hit test, so an overlapping slice underneath
+		     becomes reachable. -->
+		<div class="sidebar-head">
+			<span>Slices</span>
+			<span id="visibleCount"></span>
+		</div>
+		<div class="sidebar-actions">
+			<button id="showAllBtn">Show all</button>
+			<button id="hideAllBtn">Hide all</button>
+		</div>
+		<ul id="sliceList"></ul>
+	</aside>
+</div>
+
+<div id="stepBar">
+	<button id="playBtn">&#9654; Play</button>
+	<!-- Fill / Fill Ping-Pong / Clear, matching the reference product's
+	     three buttons to the left of the first step. -->
+	<button id="fillBtn" title="Repeat the filled steps to fill the sequence">&rarr;</button>
+	<button id="fillPingPongBtn" title="Fill the sequence in ping-pong: 1-2-3-4-5-4-3-2-...">&harr;</button>
+	<button id="clearStepsBtn" title="Clear every step of this sequence">&#10005;</button>
+	<div id="stepButtons"></div>
+	<button id="addStepBtn" title="Add step">+</button>
+	<button id="removeStepBtn" title="Remove current step">&minus;</button>
+</div>
+
+<!-- pixelmap.js and inspector.js define the schema and the renderer; app.js
+     wires them to the canvas and the toolbar. Load order only matters for
+     top-level `const`s (POSITIONS, PIXELMAP_SCHEMA, …) — every function is
+     hoisted, so the cross-references between the three files resolve at call
+     time regardless. -->
+<script src="/pixelmap.js"></script>
+<script src="/inspector.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

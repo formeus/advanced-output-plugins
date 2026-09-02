@@ -1,0 +1,402 @@
+#!/bin/bash
+#
+# Chaser Sequence Editor launcher.
+#
+# One script behind both entry points the user actually touches:
+#   * the `chaser` command in the terminal (symlinked into /usr/local/bin)
+#   * the "Chaser Sequence Editor.app" double-clickable launcher
+# so there is exactly one place where "how do I start this" is defined.
+#
+#   chaser              start the server if needed, then open the window
+#   chaser stop         stop the server
+#   chaser restart      stop, then start + open
+#   chaser status       is it running, on what PID, on what port
+#   chaser open         open another window (assumes it's running)
+#   chaser serve        start the server only, no window (used at login)
+#   chaser autostart on|off   start it at login
+#
+# Deliberately idempotent: running `chaser` twice never starts a second
+# server, it just opens another window onto the one that's already up. The
+# FFGL plugins never talk to this server -- they only read the JSON file it
+# writes -- so it being up or down is purely a question of whether you want
+# to edit sequences right now.
+
+set -uo pipefail
+
+PORT="${CHASER_EDITOR_PORT:-8765}"
+URL="http://localhost:${PORT}"
+
+# --- locate ourselves, following the /usr/local/bin symlink back to the
+# --- repo so server.py and static/ are found wherever the repo lives.
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+	link_target="$(readlink "$SELF")"
+	case "$link_target" in
+		/*) SELF="$link_target" ;;
+		*) SELF="$(dirname -- "$SELF")/$link_target" ;;
+	esac
+done
+HERE="$(cd -- "$(dirname -- "$SELF")" && pwd -P)"
+SERVER="${HERE}/server.py"
+
+STATE_DIR="${HOME}/Library/Application Support/ChaserSequenceEditor"
+PID_FILE="${STATE_DIR}/server.pid"
+LOG_FILE="${STATE_DIR}/server.log"
+
+LAUNCH_AGENT_LABEL="com.gregorkunc.chaser-editor"
+LAUNCH_AGENT_PLIST="${HOME}/Library/LaunchAgents/${LAUNCH_AGENT_LABEL}.plist"
+APP_BUNDLE="${HOME}/Applications/Chaser Sequence Editor.app"
+
+# Colours only when talking to a real terminal -- the .app launcher pipes us
+# into a log file where escape codes would just be noise.
+if [ -t 1 ]; then
+	C_OK=$'\033[32m'; C_WARN=$'\033[33m'; C_ERR=$'\033[31m'; C_DIM=$'\033[2m'; C_OFF=$'\033[0m'
+else
+	C_OK=''; C_WARN=''; C_ERR=''; C_DIM=''; C_OFF=''
+fi
+
+say()  { printf '%s\n' "$*"; }
+ok()   { printf '  %s✓%s %s\n' "$C_OK" "$C_OFF" "$*"; }
+warn() { printf '  %s!%s %s\n' "$C_WARN" "$C_OFF" "$*"; }
+err()  { printf '  %s✗%s %s\n' "$C_ERR" "$C_OFF" "$*" >&2; }
+dim()  { printf '  %s%s%s\n' "$C_DIM" "$*" "$C_OFF"; }
+
+# --- python ---------------------------------------------------------------
+# The .app is launched by LaunchServices with a bare PATH (/usr/bin:/bin:...),
+# so we can't assume the interactive shell's python3 is reachable. Try the
+# usual suspects in order rather than hard-coding one at install time, which
+# would break the day Homebrew bumps a version.
+find_python() {
+	local candidate
+	for candidate in \
+		"${CHASER_PYTHON:-}" \
+		"$(command -v python3 2>/dev/null)" \
+		/opt/homebrew/bin/python3 \
+		/usr/local/bin/python3 \
+		/usr/bin/python3
+	do
+		[ -n "$candidate" ] && [ -x "$candidate" ] && { printf '%s' "$candidate"; return 0; }
+	done
+	return 1
+}
+
+# --- server state ---------------------------------------------------------
+# "Is it up" is answered by actually talking to it, not by trusting a pidfile:
+# a stale pidfile after a crash or a reboot would otherwise make us refuse to
+# start. The pidfile is only used to know *what to kill*.
+server_responding() {
+	curl -fsS -m 2 -o /dev/null "${URL}/api/sequences" 2>/dev/null
+}
+
+server_pid() {
+	local pid
+	if [ -f "$PID_FILE" ]; then
+		pid="$(cat "$PID_FILE" 2>/dev/null)"
+		if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+			printf '%s' "$pid"
+			return 0
+		fi
+	fi
+	# Started by hand rather than through us -- still ours to report on and
+	# to stop. Ask who actually holds the port instead of pattern-matching
+	# the command line: `python3 server.py` run from this folder has no path
+	# in its argv at all, so a pgrep for "SequenceEditor/server.py" misses
+	# it and `chaser stop` then quietly does nothing.
+	pid="$(lsof -nP -iTCP:"${PORT}" -sTCP:LISTEN -t 2>/dev/null | head -n 1)"
+	[ -n "$pid" ] && { printf '%s' "$pid"; return 0; }
+	return 1
+}
+
+wait_until_up() {
+	local waited=0
+	while [ "$waited" -lt 100 ]; do
+		server_responding && return 0
+		sleep 0.1
+		waited=$(( waited + 1 ))
+	done
+	return 1
+}
+
+start_server() {
+	if server_responding; then
+		return 0
+	fi
+
+	if [ ! -f "$SERVER" ]; then
+		err "server.py not found at ${SERVER}"
+		return 1
+	fi
+
+	local python
+	python="$(find_python)" || { err "No python3 found. Install Xcode Command Line Tools: xcode-select --install"; return 1; }
+
+	mkdir -p "$STATE_DIR"
+	nohup "$python" "$SERVER" --port "$PORT" >>"$LOG_FILE" 2>&1 &
+	printf '%s' "$!" >"$PID_FILE"
+
+	if wait_until_up; then
+		return 0
+	fi
+
+	err "Server did not come up on port ${PORT} within 10s."
+	dim "Last lines of ${LOG_FILE}:"
+	tail -n 10 "$LOG_FILE" 2>/dev/null | sed 's/^/      /'
+	return 1
+}
+
+stop_server() {
+	local pid
+	if ! pid="$(server_pid)"; then
+		# Unmanaged listener on our port (something else, or a server we
+		# have no handle on) -- say so instead of claiming success.
+		if server_responding; then
+			warn "Something is answering on port ${PORT} but isn't a server we can identify."
+			return 1
+		fi
+		return 2
+	fi
+
+	kill "$pid" 2>/dev/null
+	local waited=0
+	while [ "$waited" -lt 50 ] && kill -0 "$pid" 2>/dev/null; do
+		sleep 0.1
+		waited=$(( waited + 1 ))
+	done
+	kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+
+	rm -f "$PID_FILE"
+	return 0
+}
+
+# --- window ---------------------------------------------------------------
+# Normally this hands over to the app bundle, which is a real macOS app:
+# its own window, its own Dock icon, working minimise and Cmd-Tab. That
+# last part is why it isn't a browser window any more -- a Chrome --app
+# window belongs to Chrome, so minimising it loses it under Chrome's icon.
+#
+# The browser path below is the fallback for when the bundle isn't
+# installed (install.sh not run yet, or clang missing).
+find_chromium() {
+	local candidate
+	for candidate in \
+		"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+		"${HOME}/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+		"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
+		"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" \
+		"/Applications/Chromium.app/Contents/MacOS/Chromium"
+	do
+		[ -x "$candidate" ] && { printf '%s' "$candidate"; return 0; }
+	done
+	return 1
+}
+
+open_window() {
+	if [ -d "$APP_BUNDLE" ]; then
+		# Also the way to bring a hidden/minimised app back, and to reopen
+		# its window after you closed it -- the app handles reopen itself.
+		open -a "$APP_BUNDLE" && return 0
+	fi
+
+	local browser
+	if browser="$(find_chromium)"; then
+		# Launching the binary directly (rather than `open -a`) is what makes
+		# --app reach an *already running* Chrome: `open` drops --args for a
+		# running app, this forwards to the existing process and exits.
+		"$browser" --app="$URL" --window-size=1500,950 >/dev/null 2>&1 &
+		disown 2>/dev/null
+		return 0
+	fi
+	open "$URL"
+}
+
+# --- autostart ------------------------------------------------------------
+# Opt-in only, and never enabled by installing: this writes a LaunchAgent,
+# which is persistent system configuration that survives reboots.
+#
+# The agent runs `open -a "Chaser Sequence Editor.app" --args serve` rather
+# than launching python directly, which looks like a pointless detour but
+# isn't: ~/Documents is TCC-protected, and a process launchd starts directly
+# has no app identity to grant it access -- it would be denied with EPERM
+# and no prompt. Going through the signed app bundle is the same path a
+# double-click takes, and that one is known to work. See launcher.c.
+autostart_on() {
+	if [ ! -d "$APP_BUNDLE" ]; then
+		err "App bundle not found at ${APP_BUNDLE}"
+		dim "Run ./install.sh first — autostart goes through the app bundle."
+		return 1
+	fi
+
+	mkdir -p "${HOME}/Library/LaunchAgents" "$STATE_DIR"
+	cat >"$LAUNCH_AGENT_PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>${LAUNCH_AGENT_LABEL}</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/bin/open</string>
+		<string>-a</string>
+		<string>${APP_BUNDLE}</string>
+		<string>--args</string>
+		<string>serve</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>${LOG_FILE}</string>
+	<key>StandardErrorPath</key>
+	<string>${LOG_FILE}</string>
+</dict>
+</plist>
+PLIST
+
+	launchctl unload "$LAUNCH_AGENT_PLIST" >/dev/null 2>&1
+	launchctl load "$LAUNCH_AGENT_PLIST" 2>/dev/null || { err "launchctl load failed."; return 1; }
+
+	if wait_until_up; then
+		ok "Autostart enabled — the server comes up at every login."
+		dim "$LAUNCH_AGENT_PLIST"
+		dim "\`chaser stop\` still works; it just returns at the next login."
+		# Worth saying plainly rather than letting it surprise someone: the
+		# app now owns the server's lifetime, so opening the app restarts it
+		# and quitting the app stops it, agent or no agent. Autostart is only
+		# useful if you want the server up WITHOUT the app.
+		dim "Note: opening the app restarts the server, and quitting it stops the server."
+		return 0
+	fi
+	err "LaunchAgent installed but the server didn't come up. See ${LOG_FILE}"
+	return 1
+}
+
+autostart_off() {
+	if [ ! -f "$LAUNCH_AGENT_PLIST" ]; then
+		warn "Autostart wasn't enabled."
+		return 0
+	fi
+	launchctl unload "$LAUNCH_AGENT_PLIST" >/dev/null 2>&1
+	rm -f "$LAUNCH_AGENT_PLIST"
+	ok "Autostart disabled."
+}
+
+# --- commands -------------------------------------------------------------
+cmd_start() {
+	# With the app installed, let IT start the server: then the server's
+	# lifetime matches the app's, and quitting the app (Cmd-Q) cleans up
+	# after itself. Starting the server here first would make the app think
+	# someone else owns it and leave it running after you quit.
+	if [ -d "$APP_BUNDLE" ]; then
+		open -a "$APP_BUNDLE" || { err "Could not open ${APP_BUNDLE}"; return 1; }
+		ok "Opening Chaser Sequence Editor…"
+		return 0
+	fi
+
+	local was_up=0
+	server_responding && was_up=1
+
+	start_server || return 1
+
+	if [ "$was_up" -eq 1 ]; then
+		ok "Sequence Editor already running on ${URL}"
+	else
+		ok "Sequence Editor running on ${URL}"
+	fi
+	ok "Opening window…"
+	open_window
+}
+
+cmd_status() {
+	local pid
+	if server_responding; then
+		if pid="$(server_pid)"; then
+			ok "Running on ${URL} (PID ${pid})"
+		else
+			ok "Running on ${URL} (PID unknown — started outside this script)"
+		fi
+		[ -f "$LAUNCH_AGENT_PLIST" ] && dim "autostart: on"
+		return 0
+	fi
+	warn "Not running."
+	[ -f "$LAUNCH_AGENT_PLIST" ] && dim "autostart: on (but nothing is answering — see ${LOG_FILE})"
+	return 1
+}
+
+cmd_stop() {
+	stop_server
+	case $? in
+		0)
+			ok "Stopped."
+			# The agent only fires at login (no KeepAlive), so stopping
+			# really stops it -- but say where it'll come back from.
+			if [ -f "$LAUNCH_AGENT_PLIST" ]; then
+				dim "Autostart is on: it returns at your next login."
+			fi
+			;;
+		2) warn "Wasn't running." ;;
+		*) return 1 ;;
+	esac
+	# Explicit: the test above is the last command otherwise, and a missing
+	# plist would make a successful stop report failure. The app reads this
+	# status when it shuts its own server down.
+	return 0
+}
+
+cmd_help() {
+	cat <<EOF
+Chaser Sequence Editor
+
+  chaser                 start (if needed) and open the editor window
+  chaser open            open another window
+  chaser serve           start the server only, without a window
+  chaser status          show whether it's running
+  chaser stop            stop the server
+  chaser restart         stop, then start and open
+  chaser autostart on    start the server automatically at login
+  chaser autostart off   stop starting it at login
+
+  Port:       ${PORT}   (override with CHASER_EDITOR_PORT)
+  Editor:     ${HERE}
+  Log:        ${LOG_FILE}
+EOF
+}
+
+case "${1:-start}" in
+	start|"") cmd_start ;;
+	serve)
+		# Server only, no window: what the login agent runs, so logging in
+		# doesn't throw a browser window in your face.
+		start_server && ok "Sequence Editor running on ${URL}"
+		;;
+	open) open_window ;;
+	status) cmd_status ;;
+	stop) cmd_stop ;;
+	restart)
+		# The app owns the server's lifetime, so restarting the server means
+		# restarting the APP. Quitting it first is not optional: `open -a` on
+		# a running app merely activates it, applicationDidFinishLaunching
+		# never fires again, and the old `stop_server; cmd_start` therefore
+		# left the server stopped with nothing to start it again -- "restart"
+		# that ends with nothing running. (Same trap the testing notes in
+		# Chaser/CLAUDE.md warn about; restart itself walked into it.)
+		if [ -d "$APP_BUNDLE" ] && pgrep -f "Chaser Sequence Editor.app/Contents/MacOS" >/dev/null 2>&1; then
+			pkill -f "Chaser Sequence Editor.app/Contents/MacOS" >/dev/null 2>&1 || true
+			# Wait for the app to actually go, so the relaunch is a cold one.
+			for _ in 1 2 3 4 5 6 7 8 9 10; do
+				pgrep -f "Chaser Sequence Editor.app/Contents/MacOS" >/dev/null 2>&1 || break
+				sleep 0.3
+			done
+		fi
+		stop_server >/dev/null 2>&1
+		cmd_start
+		;;
+	autostart)
+		case "${2:-}" in
+			on) autostart_on ;;
+			off) autostart_off ;;
+			*) err "Usage: chaser autostart on|off"; exit 1 ;;
+		esac
+		;;
+	-h|--help|help) cmd_help ;;
+	*) err "Unknown command: $1"; say ""; cmd_help; exit 1 ;;
+esac

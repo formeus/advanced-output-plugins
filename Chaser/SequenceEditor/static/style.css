@@ -1,0 +1,625 @@
+:root {
+	--bg: #12161c;
+	--panel: #1b212a;
+	--border: #2a323d;
+	--text: #d7dde5;
+	--muted: #7c8998;
+	--slice-on: #e08a2a;
+	--slice-off: #26405e;
+	--accent: #3aa0ff;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+html, body {
+	height: 100%;
+	margin: 0;
+}
+
+body {
+	background: var(--bg);
+	color: var(--text);
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+#toolbar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 12px;
+	background: var(--panel);
+	border-bottom: 1px solid var(--border);
+	flex-shrink: 0;
+}
+
+#toolbar select,
+#toolbar button,
+#stepBar button {
+	background: var(--bg);
+	color: var(--text);
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	padding: 5px 10px;
+	font-size: 13px;
+	cursor: pointer;
+}
+
+#toolbar select:hover,
+#toolbar button:hover,
+#stepBar button:hover {
+	border-color: var(--accent);
+}
+
+.toolbar-label {
+	font-size: 11px;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--muted);
+}
+
+.toolbar-sep {
+	width: 1px;
+	align-self: stretch;
+	background: var(--border);
+	margin: 0 4px;
+}
+
+#captureInfo {
+	font-size: 12px;
+	color: var(--muted);
+	white-space: nowrap;
+}
+
+#captureInfo.flash {
+	color: var(--accent);
+}
+
+/* Lights up when Resolume has rewritten its Advanced Output since this
+   project last captured it. It only nudges -- it can't tell a new slice
+   from an unrelated tweak, so it never refreshes on its own. */
+.dot {
+	display: inline-block;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	margin-right: 6px;
+	background: var(--border);
+	vertical-align: middle;
+}
+
+.dot.stale {
+	background: var(--slice-on);
+	box-shadow: 0 0 6px var(--slice-on);
+}
+
+#savedIndicator {
+	margin-left: auto;
+	font-size: 12px;
+	color: var(--muted);
+	opacity: 0;
+	transition: opacity 0.3s ease;
+}
+
+#savedIndicator.show {
+	opacity: 1;
+}
+
+#main {
+	flex: 1;
+	display: flex;
+	min-height: 0;
+}
+
+#stageCanvas {
+	flex: 1;
+	min-width: 0;
+	display: block;
+	background: #0a0d11;
+	cursor: pointer;
+}
+
+#sidebar {
+	width: 220px;
+	flex-shrink: 0;
+	background: var(--panel);
+	border-left: 1px solid var(--border);
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+
+.sidebar-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	padding: 8px 10px;
+	font-size: 12px;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--muted);
+	border-bottom: 1px solid var(--border);
+}
+
+.sidebar-actions {
+	display: flex;
+	gap: 6px;
+	padding: 8px 10px;
+	border-bottom: 1px solid var(--border);
+}
+
+.sidebar-actions button {
+	flex: 1;
+	background: var(--bg);
+	color: var(--text);
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	padding: 4px 6px;
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.sidebar-actions button:hover {
+	border-color: var(--accent);
+}
+
+#sliceList {
+	list-style: none;
+	margin: 0;
+	padding: 4px 0;
+	overflow-y: auto;
+	flex: 1;
+}
+
+#sliceList li {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 5px 10px;
+	font-size: 13px;
+	cursor: pointer;
+	user-select: none;
+}
+
+#sliceList li:hover {
+	background: rgba(255, 255, 255, 0.05);
+}
+
+#sliceList li.hidden-slice {
+	color: var(--muted);
+}
+
+#sliceList li.hidden-slice .slice-name {
+	text-decoration: line-through;
+}
+
+.eye {
+	width: 16px;
+	flex-shrink: 0;
+	text-align: center;
+	opacity: 0.9;
+}
+
+#sliceList li.hidden-slice .eye {
+	opacity: 0.35;
+}
+
+.slice-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+#stepBar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 10px 12px;
+	background: var(--panel);
+	border-top: 1px solid var(--border);
+	overflow-x: auto;
+	flex-shrink: 0;
+}
+
+#stepButtons {
+	display: flex;
+	gap: 4px;
+}
+
+.step-btn {
+	width: 34px;
+	height: 34px;
+	border-radius: 4px;
+	border: 1px solid var(--border);
+	background: var(--bg);
+	color: var(--text);
+	font-size: 12px;
+	cursor: pointer;
+	flex-shrink: 0;
+}
+
+.step-btn.current {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* Sequence list -- same row idiom as the slice list, so the two read as one
+   sidebar rather than two unrelated widgets. It gets a bounded height and
+   its own scrollbar: the slice list is the one that grows without limit on a
+   real wall, so it takes the leftover space. */
+#sequenceList {
+	list-style: none;
+	margin: 0;
+	padding: 4px 0;
+	overflow-y: auto;
+	max-height: 34vh;
+	flex-shrink: 0;
+}
+
+.sequence-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 5px 10px;
+	font-size: 13px;
+	cursor: pointer;
+	user-select: none;
+}
+
+.sequence-row:hover {
+	background: rgba(255, 255, 255, 0.05);
+}
+
+.sequence-row.current {
+	background: rgba(58, 160, 255, 0.14);
+	box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.sequence-name {
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.step-count {
+	font-size: 11px;
+	color: var(--muted);
+	font-variant-numeric: tabular-nums;
+	flex-shrink: 0;
+}
+
+.row-del {
+	background: none;
+	border: none;
+	color: var(--muted);
+	font-size: 12px;
+	line-height: 1;
+	padding: 2px 4px;
+	cursor: pointer;
+	opacity: 0;
+	flex-shrink: 0;
+}
+
+.sequence-row:hover .row-del {
+	opacity: 1;
+}
+
+.row-del:hover {
+	color: #ffb9a3;
+}
+
+.head-btn {
+	background: var(--bg);
+	color: var(--text);
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	padding: 1px 8px;
+	font-size: 13px;
+	line-height: 1.4;
+	cursor: pointer;
+}
+
+.head-btn:hover {
+	border-color: var(--accent);
+}
+
+.empty-row {
+	padding: 8px 10px;
+	font-size: 12px;
+	color: var(--muted);
+	font-style: italic;
+}
+
+/* Explains where L-R / PINGPONG / … went: they're maintained automatically
+   and only ever appear in Resolume's own Sequence dropdown. */
+.sidebar-note {
+	padding: 2px 10px 10px;
+	font-size: 11px;
+	line-height: 1.45;
+	color: var(--muted);
+	border-bottom: 1px solid var(--border);
+}
+
+/* Fill / ping-pong / clear sit apart from the numbered steps. */
+#fillBtn,
+#fillPingPongBtn,
+#clearStepsBtn {
+	min-width: 30px;
+	font-size: 14px;
+	line-height: 1;
+}
+
+#clearStepsBtn:hover {
+	border-color: #b4553a;
+	color: #ffb9a3;
+}
+
+/* ---------------------------------------------------------------------------
+   Pixelmap mode
+
+   One window, two modes. `body.pixelmap-mode` is the single switch: it swaps
+   the sidebar for the inspector, hides the step bar, and reveals the
+   pixelmap-only toolbar controls. Doing it in CSS rather than by rebuilding
+   the DOM keeps both modes' scroll positions and selections intact across a
+   switch.
+   --------------------------------------------------------------------------- */
+
+#modeBar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 12px;
+	background: var(--panel);
+	border-bottom: 1px solid var(--border);
+	flex-shrink: 0;
+}
+
+#modeBar select,
+#modeBar button {
+	background: var(--bg);
+	color: var(--text);
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	padding: 5px 10px;
+	font-size: 13px;
+	cursor: pointer;
+}
+
+#modeBar select:hover,
+#modeBar button:hover {
+	border-color: var(--accent);
+}
+
+.mode-btn.current {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: #06121f;
+	font-weight: 600;
+}
+
+#screenSelectWrap {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+#exportInfo {
+	font-size: 12px;
+	color: var(--muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 320px;
+	direction: rtl;/* keep the tail of a long path visible, not its start */
+	text-align: left;
+}
+
+.pixelmap-only {
+	display: none;
+}
+
+body.pixelmap-mode .pixelmap-only {
+	display: flex;
+}
+
+body.pixelmap-mode span.pixelmap-only.toolbar-label,
+body.pixelmap-mode span#exportInfo {
+	display: inline-block;
+}
+
+body.pixelmap-mode #sidebar,
+body.pixelmap-mode #stepBar {
+	display: none;
+}
+
+body.pixelmap-mode #stageCanvas {
+	cursor: crosshair;
+}
+
+#inspector {
+	display: none;
+	width: 300px;
+	flex-shrink: 0;
+	background: var(--panel);
+	border-left: 1px solid var(--border);
+	overflow-y: auto;
+	min-height: 0;
+	padding-bottom: 16px;
+}
+
+body.pixelmap-mode #inspector {
+	display: block;
+}
+
+.inspector-head {
+	padding: 10px;
+	font-size: 12px;
+	color: var(--text);
+	border-bottom: 1px solid var(--border);
+	position: sticky;
+	top: 0;
+	background: var(--panel);
+	z-index: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.inspector-clear {
+	margin: 8px 10px 0;
+	background: var(--bg);
+	color: var(--muted);
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	padding: 4px 8px;
+	font-size: 11px;
+	cursor: pointer;
+}
+
+.inspector-clear:hover {
+	border-color: var(--accent);
+	color: var(--text);
+}
+
+.inspector-group {
+	padding: 14px 10px 4px;
+	font-size: 11px;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--accent);
+}
+
+.inspector-note {
+	padding: 0 10px 6px;
+	font-size: 11px;
+	color: var(--muted);
+}
+
+.inspector-row {
+	display: grid;
+	grid-template-columns: 1fr 116px 20px;
+	align-items: center;
+	gap: 6px;
+	padding: 3px 10px;
+}
+
+.inspector-row label {
+	font-size: 12px;
+	color: var(--muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.inspector-control {
+	display: flex;
+	justify-content: flex-end;
+}
+
+.inspector-control input[type="text"],
+.inspector-control input[type="number"],
+.inspector-control select {
+	width: 100%;
+	background: var(--bg);
+	color: var(--text);
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	padding: 3px 6px;
+	font-size: 12px;
+}
+
+.inspector-control input[type="color"] {
+	width: 100%;
+	height: 22px;
+	background: var(--bg);
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	padding: 1px;
+	cursor: pointer;
+}
+
+.inspector-control input[type="checkbox"] {
+	margin: 0 auto 0 0;
+	accent-color: var(--accent);
+	cursor: pointer;
+}
+
+.logo-cell {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	width: 100%;
+}
+
+.logo-name {
+	flex: 1;
+	min-width: 0;
+	font-size: 11px;
+	color: var(--text);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.mini-btn {
+	background: var(--bg);
+	color: var(--muted);
+	border: 1px solid var(--border);
+	border-radius: 3px;
+	padding: 1px 5px;
+	font-size: 11px;
+	cursor: pointer;
+	flex-shrink: 0;
+}
+
+.mini-btn:hover {
+	border-color: var(--accent);
+	color: var(--text);
+}
+
+/* Visible only when this row actually has a value of its own -- an
+   always-visible arrow would say nothing about whether it had been touched. */
+.inspector-reset {
+	background: none;
+	border: none;
+	color: var(--accent);
+	font-size: 13px;
+	cursor: pointer;
+	padding: 0;
+	line-height: 1;
+}
+
+.inspector-reset.inactive {
+	visibility: hidden;
+}
+
+/* "In plugins" tick in the project toolbar. */
+#exposeLabel {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 12px;
+	color: var(--muted);
+	cursor: pointer;
+	white-space: nowrap;
+}
+
+#exposeLabel:hover {
+	color: var(--text);
+}
+
+#exposeLabel input {
+	accent-color: var(--accent);
+	cursor: pointer;
+	margin: 0;
+}
+
+#exposeInfo {
+	font-variant-numeric: tabular-nums;
+	color: var(--accent);
+}
