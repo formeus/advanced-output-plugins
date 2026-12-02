@@ -1,0 +1,183 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T12:00:00Z",
+  "title": "Design System: Chaser Sequence Editor",
+  "extensions": {
+    "colorMeta": {
+      "mint": { "role": "primary", "displayName": "Arena Mint", "canonical": "#80ffd2", "tonalRamp": ["#1b1b1b", "#80ffd2", "#a1fcd5"] },
+      "mint-2": { "role": "primary", "displayName": "Pressed Mint", "canonical": "#a1fcd5" },
+      "on-mint": { "role": "primary", "displayName": "On-Mint Ink", "canonical": "#1b1b1b" },
+      "header": { "role": "secondary", "displayName": "Arena Header Teal", "canonical": "#2a5345", "tonalRamp": ["#2a5345", "#3a6b5a", "#4d8c75", "#58a086", "#c8d6d0"] },
+      "tab-on": { "role": "secondary", "displayName": "Selected Tab Teal", "canonical": "#3a6b5a" },
+      "header-hi": { "role": "secondary", "displayName": "Share Teal (graphic only)", "canonical": "#4d8c75" },
+      "label": { "role": "secondary", "displayName": "Group Label Teal", "canonical": "#58a086" },
+      "header-ink-2": { "role": "secondary", "displayName": "Header Secondary Ink", "canonical": "#c8d6d0" },
+      "hold": { "role": "tertiary", "displayName": "Hold Amber", "canonical": "#ffbf3c" },
+      "danger": { "role": "tertiary", "displayName": "Failure Red", "canonical": "#ff5c6c" },
+      "danger-solid": { "role": "tertiary", "displayName": "Failure Red Solid", "canonical": "#c42536" },
+      "select": { "role": "tertiary", "displayName": "Canvas Selection White", "canonical": "#ffffff" },
+      "ground": { "role": "neutral", "displayName": "Ground", "canonical": "#000000", "tonalRamp": ["#000000", "#080808", "#0f0f0f", "#1a1a1a", "#1d1d1d", "#202020", "#242424", "#2a2a2a", "#3a3a3a", "#50504f"] },
+      "panel": { "role": "neutral", "displayName": "Panel", "canonical": "#1a1a1a" },
+      "row": { "role": "neutral", "displayName": "Row", "canonical": "#1d1d1d" },
+      "row-hover": { "role": "neutral", "displayName": "Row Hover", "canonical": "#242424" },
+      "tab": { "role": "neutral", "displayName": "Tab", "canonical": "#2a2a2a" },
+      "control": { "role": "neutral", "displayName": "Control", "canonical": "#3a3a3a" },
+      "control-hover": { "role": "neutral", "displayName": "Control Hover", "canonical": "#50504f" },
+      "field": { "role": "neutral", "displayName": "Field", "canonical": "#080808" },
+      "field-border-focus": { "role": "neutral", "displayName": "Field Edge", "canonical": "#3a3a39" },
+      "menu": { "role": "neutral", "displayName": "Menu", "canonical": "#0f0f0f" },
+      "modal": { "role": "neutral", "displayName": "Modal", "canonical": "#202020" },
+      "line-dash": { "role": "neutral", "displayName": "Dash Grey", "canonical": "#666666" },
+      "ink": { "role": "neutral", "displayName": "Ink", "canonical": "#f0f0f0", "tonalRamp": ["#f0f0f0", "#b3b3b3", "#939393", "#5f5f5f"] },
+      "ink-2": { "role": "neutral", "displayName": "Secondary Ink", "canonical": "#b3b3b3" },
+      "ink-3": { "role": "neutral", "displayName": "Meta Ink", "canonical": "#939393" },
+      "ink-off": { "role": "neutral", "displayName": "Disabled Ink", "canonical": "#5f5f5f" }
+    },
+    "typographyMeta": {
+      "body": { "displayName": "Body", "purpose": "Window default and dialog messages, 13px." },
+      "title": { "displayName": "Title", "purpose": "Header-bar names, step numbers, the wall name, Publish and the bar's one action." },
+      "control": { "displayName": "Control", "purpose": "Buttons, fields, selects, menu rows, status line; tabular numerals." },
+      "label": { "displayName": "Label", "purpose": "Rail tab words, header-bar buttons, key caps, counts and meta." },
+      "group-label": { "displayName": "Group Label", "purpose": "Uppercase menu and popover group labels in Group Label Teal." },
+      "chip": { "displayName": "Chip", "purpose": "State chips (Hold, Not saved, Hold NOT working); red chips at 12px." }
+    },
+    "shadows": [
+      { "name": "menu", "value": "2px 2px 2px #000000", "purpose": "Context menus and popovers only. Nothing else casts a shadow." }
+    ],
+    "motion": [
+      { "name": "ease-out", "value": "cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Every transition." },
+      { "name": "state", "value": "100ms", "purpose": "Background and colour changes on controls." },
+      { "name": "notch", "value": "120ms", "purpose": "Transform transitions (disclosure triangles)." },
+      { "name": "dialog", "value": "120ms fade + 160ms rise of 4px", "purpose": "Dialog backdrop and panel entry." },
+      { "name": "flash", "value": "300ms", "purpose": "Capture-time colour flash after Refresh." },
+      { "name": "reduced-motion", "value": "none", "purpose": "prefers-reduced-motion switches every animation and transition off." }
+    ],
+    "breakpoints": [
+      { "name": "compact-toolbar", "value": "1180px", "purpose": "Toolbar words and row counts drop to pictograms with aria-labels." },
+      { "name": "compact-step-tools", "value": "1320px", "purpose": "Step tools drop their words." },
+      { "name": "app-minimum", "value": "900px x 600px", "purpose": "Smallest window; nothing wraps or scrolls sideways." }
+    ],
+    "focus": { "value": "outline: 2px solid var(--mint); outline-offset: 1px", "onMint": "outline-color: var(--ink)", "dialog": "Dialog buttons show the ring on :focus (offset 2px), even after a mouse click.", "fields": "Fields focus by their edge (--field-border-focus), offset 0." }
+  },
+  "components": [
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Arena's #3a3a3a button: lighter on hover, mint flash while pressed.",
+      "html": "<button class=\"ds-btn\">Refresh</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; background: var(--control, #3a3a3a); color: var(--ink, #f0f0f0); border: 1px solid transparent; border-radius: 2px; font: 12px 'Noto Sans', system-ui, sans-serif; cursor: pointer; transition: background-color 100ms cubic-bezier(0.16,1,0.3,1); } .ds-btn:hover { background: var(--control-hover, #50504f); } .ds-btn:active { background: var(--mint-2, #a1fcd5); color: var(--on-mint, #1b1b1b); } .ds-btn:focus-visible { outline: 2px solid var(--mint, #80ffd2); outline-offset: 1px; }"
+    },
+    {
+      "name": "Bar Action (Export PNG)",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "The one action of a bar: plain button, bold word, mint pictogram. Never a mint fill.",
+      "html": "<button class=\"ds-btn-action\"><svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 4v11M7 10l5 5 5-5M5 20h14\"/></svg>Export PNG</button>",
+      "css": ".ds-btn-action { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; background: var(--control, #3a3a3a); color: var(--ink, #f0f0f0); border: 1px solid transparent; border-radius: 2px; font: 600 12px 'Noto Sans', system-ui, sans-serif; cursor: pointer; } .ds-btn-action svg { color: var(--mint, #80ffd2); } .ds-btn-action:hover { background: var(--control-hover, #50504f); } .ds-btn-action:focus-visible { outline: 2px solid var(--ink, #f0f0f0); outline-offset: 1px; }"
+    },
+    {
+      "name": "Destructive Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Red outline and words at rest, solid red under the pointer.",
+      "html": "<button class=\"ds-btn-danger\">Delete</button>",
+      "css": ".ds-btn-danger { height: 24px; padding: 0 8px; background: transparent; color: var(--danger, #ff5c6c); border: 1px solid var(--danger, #ff5c6c); border-radius: 2px; font: 12px 'Noto Sans', system-ui, sans-serif; cursor: pointer; } .ds-btn-danger:hover { background: var(--danger-solid, #c42536); border-color: var(--danger-solid, #c42536); color: var(--ink, #f0f0f0); } .ds-btn-danger:focus-visible { outline: 2px solid var(--mint, #80ffd2); outline-offset: 1px; }"
+    },
+    {
+      "name": "Segmented Choice",
+      "kind": "custom",
+      "refersTo": "segment",
+      "description": "An option parameter as Arena draws one: equal segments, black between, the chosen one mint.",
+      "html": "<div class=\"ds-seg\"><button>Input</button><button class=\"on\" aria-pressed=\"true\">Output</button></div>",
+      "css": ".ds-seg { display: flex; gap: 1px; background: #000; border: 1px solid #000; width: 200px; } .ds-seg button { flex: 1 1 0; height: 22px; padding: 0 6px; background: var(--row, #1d1d1d); color: var(--ink, #f0f0f0); border: 0; border-radius: 0; font: 12px 'Noto Sans', system-ui, sans-serif; cursor: pointer; } .ds-seg button:hover { background: var(--row-hover, #242424); } .ds-seg button.on { background: var(--mint, #80ffd2); color: var(--on-mint, #1b1b1b); cursor: default; } .ds-seg button:focus-visible { outline: 2px solid var(--mint, #80ffd2); outline-offset: 1px; } .ds-seg button.on:focus-visible { outline-color: var(--ink, #f0f0f0); }"
+    },
+    {
+      "name": "State Chips",
+      "kind": "chip",
+      "refersTo": "chip-hold",
+      "description": "Hold (amber fill), failure (solid red), and the amber-outline 'not yet' mark.",
+      "html": "<span class=\"ds-chip ds-chip-hold\">HOLD · edits held</span> <span class=\"ds-chip ds-chip-danger\">Not saved</span> <span class=\"ds-mark\">Source changed</span>",
+      "css": ".ds-chip { display: inline-block; height: 20px; line-height: 20px; padding: 0 8px; border-radius: 2px; font: 700 11px 'Noto Sans', system-ui, sans-serif; white-space: nowrap; } .ds-chip-hold { background: var(--hold, #ffbf3c); color: var(--on-hold, #1b1b1b); } .ds-chip-danger { background: var(--danger-solid, #c42536); color: var(--ink, #f0f0f0); font-size: 12px; } .ds-mark { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border: 1px solid var(--hold, #ffbf3c); border-radius: 2px; color: var(--hold, #ffbf3c); font: 600 11px 'Noto Sans', system-ui, sans-serif; }"
+    },
+    {
+      "name": "Header Bar",
+      "kind": "nav",
+      "refersTo": "header-bar",
+      "description": "Arena's effect header: teal bar, name left, small transparent buttons right that hover to the darker teal.",
+      "html": "<div class=\"ds-head\"><h2>Sequences <span>4</span></h2><button aria-label=\"New\">+ New</button></div>",
+      "css": ".ds-head { display: flex; align-items: center; gap: 2px; min-height: 24px; padding: 0 3px 0 8px; background: var(--header, #2a5345); color: var(--ink, #f0f0f0); width: 264px; } .ds-head h2 { flex: 1; margin: 0; font: 600 12px/24px 'Noto Sans', system-ui, sans-serif; } .ds-head h2 span { font-size: 11px; font-weight: 400; color: var(--header-ink-2, #c8d6d0); } .ds-head button { height: 20px; padding: 0 5px; background: transparent; color: var(--ink, #f0f0f0); border: 0; border-radius: 2px; font: 600 11px 'Noto Sans', system-ui, sans-serif; cursor: pointer; } .ds-head button:hover { background: var(--tab-on, #3a6b5a); } .ds-head button:focus-visible { outline: 2px solid var(--mint, #80ffd2); outline-offset: 1px; }"
+    },
+    {
+      "name": "List Rows",
+      "kind": "custom",
+      "refersTo": "list-row-current",
+      "description": "26px rows on black seams; the current row is a full mint fill, never a side stripe.",
+      "html": "<div class=\"ds-list\"><div class=\"ds-row\">Intro sweep <span>16</span></div><div class=\"ds-row on\">Drop chase <span>8</span></div><div class=\"ds-row\">Outro <span>4</span></div></div>",
+      "css": ".ds-list { width: 264px; background: var(--panel, #1a1a1a); } .ds-row { display: flex; justify-content: space-between; align-items: center; min-height: 26px; padding: 0 6px 0 8px; background: var(--row, #1d1d1d); border-bottom: 1px solid #000; color: var(--ink, #f0f0f0); font: 12px 'Noto Sans', system-ui, sans-serif; cursor: pointer; } .ds-row span { font-size: 11px; color: var(--ink-3, #939393); font-variant-numeric: tabular-nums; } .ds-row:hover { background: var(--row-hover, #242424); } .ds-row.on, .ds-row.on:hover { background: var(--mint, #80ffd2); color: var(--on-mint, #1b1b1b); } .ds-row.on span { color: var(--on-mint, #1b1b1b); }"
+    },
+    {
+      "name": "Step Cells",
+      "kind": "custom",
+      "refersTo": "step-cell-current",
+      "description": "Arena column headers: number over a teal share bar; current is mint with a notch; empty is dashed.",
+      "html": "<div class=\"ds-steps\"><button class=\"ds-step\">1<i><b style=\"width:40%\"></b></i></button><button class=\"ds-step cur\">2<i><b style=\"width:75%\"></b></i></button><button class=\"ds-step empty\">3<i></i></button></div>",
+      "css": ".ds-steps { display: flex; gap: 3px; padding: 10px 8px 4px; background: var(--panel, #1a1a1a); } .ds-step { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 38px; height: 34px; padding: 0; background: var(--tab, #2a2a2a); color: var(--ink, #f0f0f0); border: 0; border-radius: 5px 5px 0 0; font: 600 12px 'Noto Sans', system-ui, sans-serif; font-variant-numeric: tabular-nums; cursor: pointer; } .ds-step:hover { background: var(--control-hover, #50504f); } .ds-step i { display: block; width: 24px; height: 3px; background: #000; } .ds-step i b { display: block; height: 100%; background: var(--header-hi, #4d8c75); } .ds-step.cur { background: var(--mint, #80ffd2); color: var(--on-mint, #1b1b1b); } .ds-step.cur i { background: rgba(0,0,0,0.2); } .ds-step.cur i b { background: var(--on-mint, #1b1b1b); } .ds-step.cur::before { content: ''; position: absolute; top: -8px; left: 50%; margin-left: -5px; border: 5px solid transparent; border-top-color: var(--mint, #80ffd2); border-bottom: 0; } .ds-step.empty { background: transparent; border: 1px dashed var(--line-dash, #666); color: var(--ink-3, #939393); } .ds-step:focus-visible { outline: 2px solid var(--mint, #80ffd2); outline-offset: 1px; } .ds-step.cur:focus-visible { outline-color: var(--ink, #f0f0f0); }"
+    },
+    {
+      "name": "Context Menu",
+      "kind": "custom",
+      "refersTo": "menu",
+      "description": "Arena's context menu: near-black, hard 2px shadow, 28px rows, teal group label.",
+      "html": "<div class=\"ds-menu\"><p>Project</p><button>Rename…</button><button>Duplicate</button><button class=\"danger\">Delete…</button></div>",
+      "css": ".ds-menu { display: flex; flex-direction: column; min-width: 250px; padding: 0 0 4px; background: var(--menu, #0f0f0f); box-shadow: 2px 2px 2px #000; } .ds-menu p { margin: 0; padding: 9px 12px 4px; font: 600 11px 'Noto Sans', system-ui, sans-serif; text-transform: uppercase; letter-spacing: 0.04em; color: var(--label, #58a086); } .ds-menu button { height: 28px; padding: 0 12px; text-align: left; background: transparent; color: var(--ink, #f0f0f0); border: 0; font: 12px 'Noto Sans', system-ui, sans-serif; cursor: pointer; } .ds-menu button:hover { background: var(--control, #3a3a3a); } .ds-menu button.danger { color: var(--danger, #ff5c6c); } .ds-menu button.danger:hover { background: var(--danger-solid, #c42536); color: var(--ink, #f0f0f0); }"
+    },
+    {
+      "name": "Dialog",
+      "kind": "card",
+      "refersTo": "dialog",
+      "description": "Arena's modal: #202020, 5px translucent grey edge, 12px corners; affirmative answer mint, destructive answer red outline.",
+      "html": "<div class=\"ds-dialog\"><p>Delete sequence \"Drop chase\"?</p><div><button class=\"ds-d-cancel\">Cancel</button><button class=\"ds-d-ok\">OK</button></div></div>",
+      "css": ".ds-dialog { width: 360px; padding: 18px 18px 16px; background: var(--modal, #202020); background-clip: padding-box; border: 5px solid rgba(100,100,100,0.5); border-radius: 12px; color: var(--ink, #f0f0f0); font: 13px/1.5 'Noto Sans', system-ui, sans-serif; } .ds-dialog p { margin: 0 0 14px; } .ds-dialog div { display: flex; justify-content: flex-end; gap: 6px; } .ds-dialog button { height: 28px; padding: 0 14px; border: 1px solid transparent; border-radius: 2px; font: 12px 'Noto Sans', system-ui, sans-serif; cursor: pointer; } .ds-d-cancel { background: var(--control, #3a3a3a); color: var(--ink, #f0f0f0); } .ds-d-cancel:hover { background: var(--control-hover, #50504f); } .ds-d-cancel:focus { outline: 2px solid var(--mint, #80ffd2); outline-offset: 2px; } .ds-d-ok { background: var(--mint, #80ffd2); color: var(--on-mint, #1b1b1b); font-weight: 600; } .ds-d-ok:hover { background: var(--mint-2, #a1fcd5); } .ds-d-ok:focus { outline: 2px solid var(--ink, #f0f0f0); outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "One More Arena Panel",
+    "overview": "The editor is drawn the way Resolume Arena 7 draws itself, so an operator with Arena full-screen beside it reads both as one instrument. Every value comes from Arena's own web-remote stylesheet and Arena 7 screenshots; departures from a literal Arena value exist only for contrast. It is dense, flat and black: panels 2px apart on a black window, rows separated by black, small Noto Sans with no display size, colour spent only on state. Mint is on/current, amber is Hold and 'not yet', red is failure and destruction, teal is structure only. Live is the quiet normal case.",
+    "keyCharacteristics": [
+      "Black ground, #1a1a1a panels separated by 2px black seams, no drawn row lines.",
+      "One bright colour, mint, meaning on / current; dark ink on it always.",
+      "Teal header bars as Arena draws an effect header; teal never signals state.",
+      "Noto Sans 11/12/13px, 400/600/700, tabular numerals.",
+      "Flat except menus (hard 2px shadow) and the modal (translucent edge).",
+      "2px control corners, 5px top corners on tabs and step cells, 12px only on the modal."
+    ],
+    "rules": [
+      { "name": "The One \"On\" Rule", "body": "Mint means on or current and nothing else: lit slice, current step/mode/row/segment, checked toggle, Play while playing, Publish while something is held, a dialog's affirmative answer.", "section": "colors" },
+      { "name": "The Structure Is Not State Rule", "body": "Teal draws structure (headers, tabs, labels, share bars). Never use teal to say something is selected, active or wrong.", "section": "colors" },
+      { "name": "The Live Is Quiet Rule", "body": "In Live with every save landing, the chrome carries no colour; state appears only as an amber Hold chip or a red failure chip with short fixed words.", "section": "colors" },
+      { "name": "The No Display Type Rule", "body": "Nothing is larger than 13px. A heading is a header bar, not a bigger font.", "section": "typography" },
+      { "name": "The Tabular Numbers Rule", "body": "Every number that changes uses tabular numerals.", "section": "typography" },
+      { "name": "The Menus Only Rule", "body": "No shadow anywhere except context menus and popovers.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do keep mint for on and current only, with On-Mint Ink (#1b1b1b) on every mint surface.",
+      "Do mark the current row, mode, step and segment with a full mint fill.",
+      "Do separate panels with 2px of black and rows with 1px of black instead of drawing lines.",
+      "Do use Selected Tab Teal (#3a6b5a) wherever text or an icon sits on teal and must be read.",
+      "Do keep state chips to short fixed words and put the reason in the status line.",
+      "Do use white for selection on the canvas only.",
+      "Do keep motion under 300ms and switch it off under prefers-reduced-motion."
+    ],
+    "donts": [
+      "Don't spend mint on a plain action: Export PNG and other bar actions stay grey with a mint pictogram.",
+      "Don't put white or light text on Share Teal #4d8c75 (3.46:1); it is a graphic bar only.",
+      "Don't add shadows anywhere except menus.",
+      "Don't mark the current row with a side stripe or left border; it is a full mint fill.",
+      "Don't use amber for anything but Hold and 'not yet', or red for anything but failure and destruction.",
+      "Don't add a full-width state band.",
+      "Don't introduce type above 13px or a second family.",
+      "Don't use teal to show selection or state."
+    ]
+  }
+}

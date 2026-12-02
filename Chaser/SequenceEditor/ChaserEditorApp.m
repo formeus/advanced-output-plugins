@@ -196,6 +196,43 @@ static BOOL ServerResponding( void )
 	[self loadEditor];
 }
 
+/* Edit > Undo / Redo. The editor's undo lives in the page (app.js), not in
+ * AppKit's NSUndoManager, so the menu has to ask the page.
+ *
+ * The KEY never comes through here while the editor has focus: WKWebView
+ * hands Cmd-Z to the page first and only resends it to the menu when the page
+ * did not preventDefault -- verified with a probe app that posted Cmd-Z and
+ * Shift-Cmd-Z into a WKWebView under exactly this menu (page saw both
+ * keydowns; with preventDefault the menu action never ran, without it it ran
+ * after). So this path is for a mouse click on the menu item, which used to
+ * send undo: to WebKit and visibly do nothing -- and for a key the page let
+ * through because a text field has focus.
+ *
+ * The page answers "native" when a text field has focus (or when the page is
+ * not the editor at all, e.g. still loading), and then the ordinary undo:
+ * goes down the responder chain exactly as before, so text editing in the
+ * editor's fields keeps its own undo. */
+- (void)runEditorCommand:(NSString*)command fallback:(SEL)fallback sender:(id)sender
+{
+	NSString* js = [NSString stringWithFormat:
+		@"(window.chaserEditor && window.chaserEditor.menuCommand) ? window.chaserEditor.menuCommand('%@') : 'native'", command];
+	[self.webView evaluateJavaScript:js
+				   completionHandler:^( id result, NSError* error ) {
+					   if( error || ![result isKindOfClass:[NSString class]] || [result isEqualToString:@"native"] )
+						   [NSApp sendAction:fallback to:nil from:sender];
+				   }];
+}
+
+- (IBAction)editorUndo:(id)sender
+{
+	[self runEditorCommand:@"undo" fallback:@selector( undo: ) sender:sender];
+}
+
+- (IBAction)editorRedo:(id)sender
+{
+	[self runEditorCommand:@"redo" fallback:@selector( redo: ) sender:sender];
+}
+
 #pragma mark WKNavigationDelegate
 
 - (void)webView:(WKWebView*)webView didFinishNavigation:(WKNavigation*)navigation
@@ -307,6 +344,8 @@ static BOOL ServerResponding( void )
 @property( nonatomic, strong ) ChaserWindowController* windowController;
 @property( nonatomic, assign ) BOOL startedServer;
 - (IBAction)reloadPage:(id)sender;
+- (IBAction)editorUndo:(id)sender;
+- (IBAction)editorRedo:(id)sender;
 @end
 
 @implementation ChaserAppDelegate
@@ -320,6 +359,18 @@ static BOOL ServerResponding( void )
 {
 	[self.windowController showWindow:nil];
 	[self.windowController loadEditor];
+}
+
+/* Targeted at the delegate for the same reason as Reload: a responder-chain
+ * action nothing implements is a disabled menu item. */
+- (IBAction)editorUndo:(id)sender
+{
+	[self.windowController editorUndo:sender];
+}
+
+- (IBAction)editorRedo:(id)sender
+{
+	[self.windowController editorRedo:sender];
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification*)note
@@ -425,9 +476,12 @@ static void InstallMenuBar( id target )
 	[menubar addItem:editMenuItem];
 	NSMenu* editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
 	/* Copy/paste and friends have to be wired up by hand in a nib-less app,
-	 * and the editor has text fields in its prompts. */
-	[editMenu addItemWithTitle:@"Undo" action:@selector( undo: ) keyEquivalent:@"z"];
-	[editMenu addItemWithTitle:@"Redo" action:@selector( redo: ) keyEquivalent:@"Z"];
+	 * and the editor has text fields in its prompts. Undo/Redo go to the
+	 * page's own history first -- see editorUndo: on the window controller. */
+	NSMenuItem* undoItem = [editMenu addItemWithTitle:@"Undo" action:@selector( editorUndo: ) keyEquivalent:@"z"];
+	undoItem.target = target;
+	NSMenuItem* redoItem = [editMenu addItemWithTitle:@"Redo" action:@selector( editorRedo: ) keyEquivalent:@"Z"];
+	redoItem.target = target;
 	[editMenu addItem:[NSMenuItem separatorItem]];
 	[editMenu addItemWithTitle:@"Cut" action:@selector( cut: ) keyEquivalent:@"x"];
 	[editMenu addItemWithTitle:@"Copy" action:@selector( copy: ) keyEquivalent:@"c"];

@@ -2,11 +2,15 @@
 // PIXELMAP_SCHEMA in pixelmap.js. Adding a property means adding a row to that
 // schema; there is no per-property UI code here on purpose.
 //
-// Two scopes, matching the reference: the Project group always applies to
-// every screen, everything else applies to the current selection. With nothing
-// selected, the slice groups edit the project's DEFAULTS, which is what every
-// slice falls back to -- so "set the whole wall to 128px panels" is
-// deselect-and-type rather than select-all-and-type.
+// Two scopes, chosen with the tabs at the top:
+//   Slices   the current selection -- or, with nothing selected, the project's
+//            DEFAULTS, which every slice falls back to. So "set the whole wall
+//            to 128px panels" is deselect-and-type rather than select-all-and-
+//            type, and the header always says which of the two you are editing.
+//   Project  the map-wide title block and background, one value per map.
+// It used to show both at once, Project first, even while slices were
+// selected -- 51 rows in one column, and the top of it never applied to the
+// selection you had just made.
 
 // ---------------------------------------------------------------------------
 // Reading and writing through the override layers
@@ -45,6 +49,9 @@ function readValue( row, scope )
 
 function writeValue( row, scope, value )
 {
+	// A colour picker fires on every pixel of a drag and a number field on
+	// every arrow press; one burst of edits to the same field is one undo.
+	undoCoalesceKey( `pm:${ scope }:${ row.key }:${ inspectorTargets().join( '\u0000' ) }` );
 	const pm = pixelmapState();
 	if( scope === 'project' )
 	{
@@ -135,7 +142,7 @@ async function uploadLogoFile( file )
 {
 	if( !file || !/\.(png|jpe?g)$/i.test( file.name ) )
 	{
-		alert( 'Only .png and .jpg logos are supported.' );
+		uiAlert( 'Only .png and .jpg logos are supported.' );
 		return null;
 	}
 
@@ -154,7 +161,7 @@ async function uploadLogoFile( file )
 	const data = await res.json().catch( () => ( {} ) );
 	if( !res.ok || data.error )
 	{
-		alert( `Could not save the logo:\n\n${ data.error || res.statusText }` );
+		uiAlert( `Could not save the logo:\n\n${ data.error || res.statusText }` );
 		return null;
 	}
 
@@ -211,6 +218,34 @@ function buildWidget( row, scope, current )
 		return input;
 	}
 
+	// A short choice is a segmented row, the way Resolume draws an option
+	// parameter while its segments fit (Scaling: Mask | Fill | Stretch):
+	// every choice visible, the current one mint. Mixed values press none.
+	// Longer lists -- the nine positions, the fonts -- stay dropdowns.
+	if( row.type === 'select' && row.options.length >= 2 && row.options.length <= 5 &&
+		row.options.join( '' ).length <= 26 )
+	{
+		const group = document.createElement( 'div' );
+		group.className = 'segmented';
+		group.setAttribute( 'role', 'group' );
+		group.setAttribute( 'aria-label', row.label );
+		for( const name of row.options )
+		{
+			const seg = document.createElement( 'button' );
+			const on = !mixed && String( value ) === name;
+			seg.className = 'seg' + ( on ? ' current' : '' );
+			seg.textContent = name;
+			seg.title = name;
+			seg.setAttribute( 'aria-pressed', on ? 'true' : 'false' );
+			seg.addEventListener( 'click', () => {
+				if( !on )
+					writeValue( row, scope, name );
+			} );
+			group.appendChild( seg );
+		}
+		return group;
+	}
+
 	if( row.type === 'select' || row.type === 'font' )
 	{
 		const select = document.createElement( 'select' );
@@ -249,8 +284,9 @@ function buildWidget( row, scope, current )
 
 		const pick = document.createElement( 'button' );
 		pick.className = 'mini-btn';
-		pick.textContent = '…';
+		pick.innerHTML = iconHtml( 'folder' );
 		pick.title = 'Choose a logo file';
+		pick.setAttribute( 'aria-label', 'Choose a logo file' );
 
 		const file = document.createElement( 'input' );
 		file.type = 'file';
@@ -268,8 +304,9 @@ function buildWidget( row, scope, current )
 
 		const clear = document.createElement( 'button' );
 		clear.className = 'mini-btn';
-		clear.textContent = '✕';
+		clear.innerHTML = iconHtml( 'x' );
 		clear.title = 'Remove the logo';
+		clear.setAttribute( 'aria-label', 'Remove the logo' );
 		clear.addEventListener( 'click', () => applyLogoName( '' ) );
 
 		wrap.appendChild( label );
@@ -313,81 +350,259 @@ function buildWidget( row, scope, current )
 // Panel
 // ---------------------------------------------------------------------------
 
+// Per-viewer conveniences (which tab, which groups are open), so localStorage:
+// they are not part of the document, and a private window forgetting them
+// costs nothing.
+const kInspectorViewKey = 'chaserEditor.inspector';
+let inspectorView = null;
+
+function inspectorViewState()
+{
+	if( inspectorView )
+		return inspectorView;
+	inspectorView = { tab: 'slices', open: {}, help: {} };
+	try
+	{
+		const saved = JSON.parse( localStorage.getItem( kInspectorViewKey ) || 'null' );
+		if( saved && typeof saved === 'object' )
+		{
+			if( saved.tab === 'project' )
+				inspectorView.tab = 'project';
+			if( saved.open && typeof saved.open === 'object' )
+				inspectorView.open = saved.open;
+		}
+	}
+	catch ( e )
+	{
+		// Defaults stand.
+	}
+	return inspectorView;
+}
+
+function storeInspectorView()
+{
+	try
+	{
+		localStorage.setItem( kInspectorViewKey, JSON.stringify( { tab: inspectorView.tab, open: inspectorView.open } ) );
+	}
+	catch ( e )
+	{
+		// Per-viewer convenience only.
+	}
+}
+
+function groupIsOpen( group )
+{
+	const view = inspectorViewState();
+	return has( view.open, group.group ) ? !!view.open[ group.group ] : !!group.open;
+}
+
 function renderInspector()
 {
 	const host = document.getElementById( 'inspector' );
 	if( !host || state.mode !== 'pixelmap' )
 		return;
 
+	// Rebuilt on every change, so keep the reader where they were.
+	const scrollTop = host.scrollTop || 0;
 	host.innerHTML = '';
 
 	const pm = pixelmapState();
 	if( !pm )
 		return;
 
+	const view = inspectorViewState();
 	const targets = inspectorTargets();
+	// Selecting slices is a request to edit them; jump to their tab.
+	if( targets.length > 0 && view.tab !== 'slices' )
+		view.tab = 'slices';
+	const scope = view.tab === 'project' ? 'project' : 'slice';
 
-	const head = document.createElement( 'div' );
-	head.className = 'inspector-head';
-	if( targets.length === 0 )
-		head.textContent = 'Editing defaults — click a slice to edit it';
-	else if( targets.length === 1 )
-		head.textContent = targets[ 0 ];
+	const top = document.createElement( 'div' );
+	top.className = 'inspector-top';
+
+	const tabs = document.createElement( 'div' );
+	tabs.className = 'tabs';
+	tabs.setAttribute( 'role', 'group' );
+	tabs.setAttribute( 'aria-label', 'What the settings apply to' );
+	for( const [ id, label ] of [ [ 'slices', 'Slices' ], [ 'project', 'Project' ] ] )
+	{
+		const tab = document.createElement( 'button' );
+		tab.className = 'mode-btn' + ( view.tab === id ? ' current' : '' );
+		tab.textContent = label;
+		tab.setAttribute( 'aria-pressed', view.tab === id ? 'true' : 'false' );
+		tab.addEventListener( 'click', () => {
+			if( view.tab === id )
+				return;
+			view.tab = id;
+			storeInspectorView();
+			renderInspector();
+		} );
+		tabs.appendChild( tab );
+	}
+	top.appendChild( tabs );
+
+	const title = document.createElement( 'h2' );
+	title.className = 'scope-title';
+	const note = document.createElement( 'p' );
+	note.className = 'scope-note';
+	if( scope === 'project' )
+	{
+		title.textContent = 'Whole map';
+		note.textContent = 'One title block and background for the map, or for each screen in the Output map.';
+	}
+	else if( targets.length === 0 )
+	{
+		title.textContent = 'Defaults';
+		note.textContent = 'Every slice inherits these. Click, ⇧-click or drag across slices to give them their own values.';
+	}
 	else
-		head.textContent = `${ targets.length } slices selected`;
-	host.appendChild( head );
+	{
+		title.textContent = targets.length === 1 ? targets[ 0 ] : `${ targets.length } slices`;
+		title.title = targets.join( ', ' );
+		note.textContent = 'Changes here apply only to the selection. Mixed values show —.';
+	}
+	top.appendChild( title );
+	top.appendChild( note );
 
-	if( targets.length > 0 )
+	if( scope === 'slice' && targets.length > 1 )
+	{
+		const chips = document.createElement( 'div' );
+		chips.className = 'scope-chips';
+		const shown = targets.slice( 0, 8 );
+		for( const name of shown )
+		{
+			const chip = document.createElement( 'span' );
+			chip.className = 'scope-chip';
+			chip.textContent = name;
+			chips.appendChild( chip );
+		}
+		if( targets.length > shown.length )
+		{
+			const more = document.createElement( 'span' );
+			more.className = 'scope-chip';
+			more.textContent = `+${ targets.length - shown.length } more`;
+			chips.appendChild( more );
+		}
+		top.appendChild( chips );
+	}
+
+	if( scope === 'slice' && targets.length > 0 )
 	{
 		const clear = document.createElement( 'button' );
 		clear.className = 'inspector-clear';
-		clear.textContent = 'Back to defaults';
-		clear.title = 'Deselect, so the groups below edit the values every slice falls back to';
+		clear.innerHTML = iconHtml( 'left' ) + '<span>Back to defaults</span>';
+		clear.title = 'Deselect (Esc), so the groups below edit the values every slice falls back to';
 		clear.addEventListener( 'click', () => setSelection( [] ) );
-		host.appendChild( clear );
+		top.appendChild( clear );
 	}
+	host.appendChild( top );
 
 	for( const group of PIXELMAP_SCHEMA )
 	{
-		const title = document.createElement( 'div' );
-		title.className = 'inspector-group';
-		title.textContent = group.group;
-		host.appendChild( title );
+		if( group.scope !== scope )
+			continue;
 
-		if( group.note )
+		const details = document.createElement( 'details' );
+		details.className = 'pm-group';
+		details.open = groupIsOpen( group );
+		details.addEventListener( 'toggle', () => {
+			view.open[ group.group ] = details.open;
+			storeInspectorView();
+		} );
+
+		const summary = document.createElement( 'summary' );
+		const changed = group.rows.filter( row => isOverridden( row, group.scope ) ).length;
+		summary.innerHTML = iconHtml( 'chevron', 'chev' );
+		const name = document.createElement( 'span' );
+		name.className = 'pm-group-title';
+		name.textContent = group.group;
+		summary.appendChild( name );
+		// Shown even when the group is closed: an override you can't see is
+		// the one that surprises you on the exported card.
+		if( changed > 0 )
 		{
-			const note = document.createElement( 'div' );
-			note.className = 'inspector-note';
-			note.textContent = group.note;
-			host.appendChild( note );
+			const badge = document.createElement( 'span' );
+			badge.className = 'pm-changed';
+			badge.textContent = `${ changed } changed`;
+			summary.appendChild( badge );
 		}
 
+		let help = null;
+		if( group.help )
+		{
+			const helpBtn = document.createElement( 'button' );
+			helpBtn.className = 'pm-help-btn';
+			helpBtn.innerHTML = iconHtml( 'info' );
+			helpBtn.setAttribute( 'aria-label', `About ${ group.group }` );
+			helpBtn.title = `About ${ group.group }`;
+			const showing = !!view.help[ group.group ];
+			helpBtn.setAttribute( 'aria-expanded', showing ? 'true' : 'false' );
+			help = document.createElement( 'p' );
+			help.className = 'pm-help';
+			help.textContent = group.help;
+			help.hidden = !showing;
+			// Inside <summary>, so it must not also toggle the group.
+			helpBtn.addEventListener( 'click', ( ev ) => {
+				ev.preventDefault();
+				ev.stopPropagation();
+				view.help[ group.group ] = !view.help[ group.group ];
+				help.hidden = !view.help[ group.group ];
+				helpBtn.setAttribute( 'aria-expanded', view.help[ group.group ] ? 'true' : 'false' );
+				if( view.help[ group.group ] )
+					details.open = true;
+			} );
+			summary.appendChild( helpBtn );
+		}
+		details.appendChild( summary );
+		if( help )
+			details.appendChild( help );
+
+		const body = document.createElement( 'div' );
+		body.className = 'pm-body';
 		for( const row of group.rows )
 		{
+			const overridden = isOverridden( row, group.scope );
 			const line = document.createElement( 'div' );
-			line.className = 'inspector-row';
+			line.className = 'inspector-row' + ( overridden ? ' overridden' : '' );
 
+			const widget = buildWidget( row, group.scope, readValue( row, group.scope ) );
+			const fieldId = `pm-${ row.key }`;
 			const label = document.createElement( 'label' );
 			label.textContent = row.label;
+			label.title = row.label;
+			if( row.type !== 'logo' )
+			{
+				widget.id = fieldId;
+				label.htmlFor = fieldId;
+			}
 			line.appendChild( label );
 
 			const cell = document.createElement( 'div' );
 			cell.className = 'inspector-control';
-			cell.appendChild( buildWidget( row, group.scope, readValue( row, group.scope ) ) );
+			cell.appendChild( widget );
 			line.appendChild( cell );
 
 			// Only shown when there is something to undo -- an always-visible
-			// arrow says nothing about whether this row was touched.
+			// reset says nothing about whether this row was touched.
 			const reset = document.createElement( 'button' );
 			reset.className = 'inspector-reset';
-			reset.textContent = '⟲';
-			reset.title = 'Reset to default';
-			if( !isOverridden( row, group.scope ) )
+			reset.innerHTML = iconHtml( 'reset' );
+			reset.title = targets.length > 0 && group.scope === 'slice' ? 'Back to the default value' : 'Back to the built-in value';
+			reset.setAttribute( 'aria-label', `Reset ${ row.label }` );
+			if( !overridden )
+			{
 				reset.classList.add( 'inactive' );
+				reset.tabIndex = -1;
+			}
 			reset.addEventListener( 'click', () => resetValue( row, group.scope ) );
 			line.appendChild( reset );
 
-			host.appendChild( line );
+			body.appendChild( line );
 		}
+		details.appendChild( body );
+		host.appendChild( details );
 	}
+
+	host.scrollTop = scrollTop;
 }

@@ -33,7 +33,9 @@ import base64
 import binascii
 import json
 import os
+import re
 import sys
+import time
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -76,6 +78,25 @@ def resolve_static(path):
     return name, STATIC_TYPES[ext]
 
 
+def version_asset_urls(html):
+    """Stamp every local script/stylesheet URL in index.html with its mtime.
+
+    The app fetches the page itself with the cache bypassed, but WKWebView was
+    still free to take app.js/style.css out of its disk cache, which it keeps
+    across launches -- so an edited editor could come up looking unchanged.
+    A URL that changes whenever its file does can never be served stale.
+    resolve_static() ignores the query string, so nothing else changes."""
+    def stamp(match):
+        name = os.path.basename(match.group(2))
+        try:
+            mtime = int(os.path.getmtime(os.path.join(STATIC_DIR, name)))
+        except OSError:
+            return match.group(0)
+        return '%s"/%s?v=%d"' % (match.group(1), name, mtime)
+    text = html.decode("utf-8")
+    return re.sub(r'((?:src|href)=)"/([^"?]+\.(?:js|css))"', stamp, text).encode("utf-8")
+
+
 def default_screensetup_path():
     return os.path.expanduser("~/Documents/Resolume Arena/Preferences/AdvancedOutput.xml")
 
@@ -97,6 +118,188 @@ def assets_dir():
 
 def default_pixelmap_dir():
     return os.path.expanduser("~/Documents/Resolume Arena/Pixelmaps")
+
+
+def status_dir():
+    """Where every running plugin instance drops a small status file
+    (`<plugin>-<pid>-<instance>.json`, rewritten about once a second). Read by
+    the editor's Monitor; nothing here ever writes into it."""
+    return os.path.expanduser("~/Documents/Resolume Arena/Preferences/ChaserStatus")
+
+
+# A status file older than this is an instance that stopped reporting: the
+# effect was removed, the layer stopped rendering, or Resolume quit. Plugins
+# rewrite theirs about once a second, so 5 s is several missed beats.
+STATUS_MAX_AGE_S = 5.0
+# A status file is ~400 bytes. Anything far bigger is not one of ours, and
+# reading it twice a second for nothing is not free.
+STATUS_MAX_BYTES = 64 * 1024
+
+
+def pid_alive(pid):
+    """True when a process with this pid exists (or exists and is not ours to
+    signal). Signal 0 delivers nothing; it only asks the kernel."""
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OSError):
+        return True
+    return True
+
+
+# <plugin>-<pid>-<instance>.json, exactly what StatusWriter.h names them.
+STATUS_NAME_RE = re.compile(r"^([A-Za-z0-9]+)-([0-9]+)-([0-9]+)\.json$")
+
+
+def read_live_status(directory=None, now=None, reap=True):
+    """(live, idle): parsed status files, split by age.
+
+    live  updatedAt under STATUS_MAX_AGE_S old -- an instance Resolume is
+          rendering right now (a plugin only writes from ProcessOpenGL).
+    idle  older, but its process is still alive: the effect is in the
+          composition and simply not being rendered (layer off, clip not
+          playing). Shown dimmed rather than dropped -- "is my instance even
+          there?" is the question the Monitor exists to answer.
+
+    A stale file whose pid is dead was left behind by a Resolume that crashed
+    or was killed (a clean exit deletes its own); it is removed here, and only
+    then: never a fresh file, never one whose name is not exactly
+    <plugin>-<pid>-<instance>.json with that same pid inside.
+
+    Basename-only and inside status_dir(), like every other file this server
+    reads on the page's behalf. Dotfiles are skipped (the plugins write
+    ".<name>.tmp" and rename it), and so is anything malformed: the plugins
+    write atomically, but a file that is broken anyway must never take the
+    Monitor down with it. A timestamp in the future by more than the live
+    margin is a clock or a file that cannot be trusted, and is skipped too."""
+    directory = directory or status_dir()
+    now = time.time() if now is None else now
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError:
+        return [], []
+    live, idle = [], []
+    for name in names:
+        name = os.path.basename(name)
+        if name.startswith(".") or not name.endswith(".json"):
+            continue
+        full = os.path.join(directory, name)
+        try:
+            if not os.path.isfile(full) or os.path.islink(full) or os.path.getsize(full) > STATUS_MAX_BYTES:
+                continue
+            with open(full, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        updated = data.get("updatedAt")
+        if not isinstance(updated, (int, float)) or isinstance(updated, bool):
+            continue
+        age = now - float(updated)
+        if age <= -STATUS_MAX_AGE_S:
+            continue
+        entry = {"file": name, "age": round(max(0.0, age), 1)}
+        # Only the documented keys, each only with the type it is documented
+        # with: the page renders these, and a stray object must not reach it.
+        # Every plugin writes a different subset (Sampler: project, view,
+        # slices, geometryFile only); a missing key is simply absent here.
+        for key in ("plugin", "project", "view", "sequence", "pattern", "envelope", "mode", "geometryFile"):
+            if isinstance(data.get(key), str):
+                entry[key] = data[key]
+        for key in ("instance", "pid", "stepIndex", "stepCount", "slices", "selected"):
+            value = data.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                entry[key] = int(value)
+        if isinstance(data.get("step"), (int, float)) and not isinstance(data.get("step"), bool):
+            entry["step"] = float(data["step"])
+        entry["updatedAt"] = float(updated)
+        if age < STATUS_MAX_AGE_S:
+            live.append(entry)
+            continue
+        match = STATUS_NAME_RE.match(name)
+        pid = entry.get("pid")
+        if match and pid is not None and int(match.group(2)) == pid and not pid_alive(pid):
+            if reap:
+                try:
+                    os.remove(full)
+                except OSError:
+                    pass
+            continue
+        entry["idle"] = True
+        idle.append(entry)
+    return live, idle
+
+
+def ensure_status_dir():
+    """Creates ChaserStatus/ at server start, when Preferences exists.
+
+    The plugins create it themselves on their first write -- but that one
+    mkdir moves the Preferences directory's mtime, and every plugin re-lists
+    its Project dropdown when that mtime moves. Doing it here, before the
+    show, keeps even that single re-list out of a live set. Never creates
+    Preferences itself: without it this is no Resolume install."""
+    directory = status_dir()
+    if os.path.isdir(os.path.dirname(directory)) and not os.path.isdir(directory):
+        try:
+            os.mkdir(directory)
+        except OSError:
+            pass
+
+
+# The live output's geometry file, cached on the pointer's mtime: the Monitor
+# polls twice a second and asks which file Resolume's live setup really reads,
+# which can mean parsing an XML file. Only a changed pointer changes the answer.
+_live_geometry_cache = {"key": None, "path": ""}
+
+
+def live_geometry_path(screensetup_path):
+    key = (screensetup_path, file_mtime(screensetup_path))
+    if _live_geometry_cache["key"] != key:
+        _live_geometry_cache["key"] = key
+        _live_geometry_cache["path"] = resolve_geometry_path(screensetup_path)
+    return _live_geometry_cache["path"]
+
+
+def pixelmap_export_check(folder, names):
+    """What an export of `names` into `folder` would do, without doing it.
+
+    Read-only: it only stats files. Names are reduced to their basename and
+    must be .png, exactly like the save itself, so nothing here can look
+    outside the chosen folder. Returns, per name, whether it already exists,
+    and the smallest version N >= 2 for which "<stem>-vN.png" is free for
+    EVERY name -- one export is one version, so its files share a number.
+    The unversioned file counts as v1, which is why the first suffix is -v2."""
+    target_dir = os.path.expanduser(str(folder or default_pixelmap_dir()))
+    clean = []
+    for name in names:
+        base = os.path.basename(str(name))
+        if not base or os.path.splitext(base)[1].lower() != ".png":
+            return None
+        clean.append(base)
+
+    def exists(base):
+        return os.path.isfile(os.path.join(target_dir, base))
+
+    next_version = 2
+    while next_version < 10000:
+        if not any(exists("%s-v%d.png" % (os.path.splitext(b)[0], next_version)) for b in clean):
+            break
+        next_version += 1
+
+    home = os.path.expanduser("~")
+    display = target_dir
+    if display == home or display.startswith(home + os.sep):
+        display = "~" + display[len(home):]
+    return {
+        "folder": target_dir,
+        "displayFolder": display,
+        "exists": [exists(b) for b in clean],
+        "nextVersion": next_version,
+    }
 
 
 def screensetup_presets_dirs():
@@ -400,6 +603,105 @@ def project_file_name(project_name):
     return PROJECT_FILE_PREFIX + (safe or "Project") + ".json"
 
 
+def wanted_project_files(project_plugins):
+    """{file name: payload} for every per-project file a save would write.
+
+    Shared by write_per_project_sequences() and pending_plugin_files(), so
+    "what Publish would write" and "what Publish did write" can never be
+    computed two different ways."""
+    wanted = {}
+    if not isinstance(project_plugins, list):
+        return wanted
+    for entry in project_plugins:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        payload = entry.get("plugin")
+        if not name or not isinstance(payload, dict):
+            continue
+        if not isinstance(payload.get("sequences"), list):
+            continue
+        if not isinstance(payload.get("hiddenSlices"), list):
+            payload["hiddenSlices"] = []
+        # Two projects whose names sanitise to the same file: first wins and
+        # the second is skipped rather than silently overwriting it.
+        wanted.setdefault(project_file_name(name), payload)
+    return wanted
+
+
+def clean_plugin_envelopes(raw):
+    """The sampled curves every derived plugin file carries, or None.
+
+    The editor sends them ONCE per save (`pluginEnvelopes`) and they are merged
+    into ChaserSequences.json and every per-project file here, rather than the
+    editor repeating ~2 KB per curve inside every project's payload: a dozen
+    exposed projects would push the pagehide beacon past its 64 KB cap, and a
+    refused beacon loses the last edit. Malformed entries are dropped here; the
+    plugins' parser skips them too, but there is no reason to write them."""
+    if not isinstance(raw, list):
+        return None
+    out = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        samples = entry.get("samples")
+        if not isinstance(name, str) or not name or not isinstance(samples, list) or len(samples) < 2:
+            continue
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in samples):
+            continue
+        out.append({"name": name, "samples": [min(1.0, max(0.0, float(v))) for v in samples]})
+    return out
+
+
+def merge_plugin_envelopes(plugin, project_plugins, envelopes):
+    """Writes `envelopes` into the active payload and every per-project one,
+    BEFORE anything is written or compared, so "what Publish would write"
+    (pending) and "what it wrote" see the same files."""
+    if envelopes is None:
+        return
+    if isinstance(plugin, dict):
+        plugin["envelopes"] = envelopes
+    if isinstance(project_plugins, list):
+        for entry in project_plugins:
+            if isinstance(entry, dict) and isinstance(entry.get("plugin"), dict):
+                entry["plugin"]["envelopes"] = envelopes
+
+
+def read_json_or_none(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def pending_plugin_files(sequences_path, plugin, project_plugins):
+    """File names whose content on disk differs from what a publish would
+    write right now -- i.e. what Hold is holding back.
+
+    Compared as parsed JSON, not as bytes or as an edit counter: undoing back
+    to the published state then honestly reports nothing pending, and the
+    answer survives a relaunch because it is read off the files themselves."""
+    pending = []
+    if read_json_or_none(sequences_path) != plugin:
+        pending.append(os.path.basename(sequences_path))
+    directory = os.path.dirname(sequences_path)
+    wanted = wanted_project_files(project_plugins)
+    for file_name, payload in wanted.items():
+        if read_json_or_none(os.path.join(directory, file_name)) != payload:
+            pending.append(file_name)
+    # A file a publish would PRUNE (project deleted or unticked) is pending too.
+    try:
+        existing = os.listdir(directory)
+    except OSError:
+        existing = []
+    for file_name in sorted(existing):
+        if file_name.startswith(PROJECT_FILE_PREFIX) and file_name.endswith(".json") and file_name not in wanted:
+            pending.append(file_name)
+    return pending
+
+
 def write_per_project_sequences(sequences_path, project_plugins, healthy):
     """One ChaserSequences file per project, so a plugin instance can be
     pointed at a project other than the one the editor happens to have open.
@@ -427,21 +729,7 @@ def write_per_project_sequences(sequences_path, project_plugins, healthy):
         return
 
     directory = os.path.dirname(sequences_path)
-    wanted = {}
-    for entry in project_plugins:
-        if not isinstance(entry, dict):
-            continue
-        name = entry.get("name")
-        payload = entry.get("plugin")
-        if not name or not isinstance(payload, dict):
-            continue
-        if not isinstance(payload.get("sequences"), list):
-            continue
-        if not isinstance(payload.get("hiddenSlices"), list):
-            payload["hiddenSlices"] = []
-        # Two projects whose names sanitise to the same file: first wins and
-        # the second is skipped rather than silently overwriting it.
-        wanted.setdefault(project_file_name(name), payload)
+    wanted = wanted_project_files(project_plugins)
 
     for file_name, payload in wanted.items():
         save_json(os.path.join(directory, file_name), payload)
@@ -499,9 +787,16 @@ def make_handler(screensetup_path, sequences_path, projects_path):
                 self.send_response(404)
                 self.end_headers()
                 return
+            if filename == "index.html":
+                body = version_asset_urls(body)
             self.send_response(200)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            # The page is edited in place and served per request, so a cached
+            # copy is always potentially stale -- and WKWebView keeps its disk
+            # cache across app launches, which made a fresh launch show
+            # yesterday's editor with no way to tell. Never cache.
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
 
@@ -571,6 +866,21 @@ def make_handler(screensetup_path, sequences_path, projects_path):
                 self._send_json(
                     {"screensetupMtime": file_mtime(resolve_geometry_path(resolved)) if resolved else 0.0}
                 )
+            elif path == "/api/status":
+                # The Monitor: what every live plugin instance says it is
+                # playing. Read-only, polled every 500 ms while the editor is
+                # visible. `liveGeometry` is the file the live Advanced Output
+                # really reads, so the page can tell an instance on a
+                # different screen setup from one on the project's own.
+                live, idle = read_live_status()
+                self._send_json(
+                    {
+                        "instances": live,
+                        "idle": idle,
+                        "now": time.time(),
+                        "liveGeometry": live_geometry_path(screensetup_path),
+                    }
+                )
             elif path == "/api/sequences":
                 self._send_json(load_sequences(sequences_path))
             elif path == "/api/state":
@@ -592,7 +902,7 @@ def make_handler(screensetup_path, sequences_path, projects_path):
 
         def do_POST(self):
             path = urlparse(self.path).path
-            if path not in ("/api/sequences", "/api/state", "/api/asset", "/api/pixelmap"):
+            if path not in ("/api/sequences", "/api/state", "/api/asset", "/api/pixelmap", "/api/pixelmap/check"):
                 self.send_response(404)
                 self.end_headers()
                 return
@@ -606,6 +916,22 @@ def make_handler(screensetup_path, sequences_path, projects_path):
                 return
             if not isinstance(data, dict):
                 self._send_json({"error": "expected an object"}, status=400)
+                return
+
+            if path == "/api/pixelmap/check":
+                # The export dialog asks this before writing: which of these
+                # files already exist, and the next free version number.
+                # Writes nothing. A POST only because the name list is a body,
+                # and a folder path has no business in a URL.
+                names = data.get("names")
+                if not isinstance(names, list) or not names:
+                    self._send_json({"error": "expected {folder, names: [...]}"}, status=400)
+                    return
+                result = pixelmap_export_check(data.get("folder") or "", names)
+                if result is None:
+                    self._send_json({"error": "only .png base names"}, status=400)
+                    return
+                self._send_json(result)
                 return
 
             if path in ("/api/asset", "/api/pixelmap"):
@@ -681,19 +1007,60 @@ def make_handler(screensetup_path, sequences_path, projects_path):
                 )
                 return
 
-            save_json(
-                projects_path,
+            # Live / Hold. `publish` false = Hold: the editor's own file is
+            # written (nothing typed is ever lost) but the files Resolume
+            # plays are left exactly as they are. ABSENT means publish, so a
+            # client that predates Hold -- or a page left open across an
+            # upgrade -- behaves exactly as it always did.
+            publish = data.get("publish", True) is not False
+            plugin_mode = data.get("pluginMode") if data.get("pluginMode") in ("live", "hold") else "live"
+            active_project = data.get("activeProject", "")
+
+            # Which project ChaserSequences.json actually holds. In Hold the
+            # editor can switch project without repointing the plugins, so
+            # "the project open in the editor" and "the project Resolume's
+            # Active (editor) entry plays" can differ, and only this file can
+            # remember the second across a relaunch.
+            previous = load_projects(projects_path) or {}
+            published_project = active_project if publish else previous.get("publishedProject", active_project)
+
+            # Envelopes are global (shared by every project), so they sit at
+            # the top level of the editor's file. A save that does not carry
+            # the key keeps what is on disk rather than dropping it: only an
+            # explicit list -- empty included, the user may delete them all --
+            # replaces it.
+            envelopes = data.get("envelopes")
+            if not isinstance(envelopes, list):
+                envelopes = previous.get("envelopes") if isinstance(previous.get("envelopes"), list) else None
+            merge_plugin_envelopes(plugin, data.get("projectPlugins"), clean_plugin_envelopes(data.get("pluginEnvelopes")))
+
+            editor_file = {
+                "activeProject": active_project,
+                "pluginMode": plugin_mode,
+                "publishedProject": published_project,
+                "projects": projects,
+            }
+            if envelopes is not None:
+                editor_file["envelopes"] = envelopes
+            save_json(projects_path, editor_file)
+            if publish:
+                save_json(sequences_path, plugin)
+                # A non-empty project list is the "this save came from a loaded
+                # editor" signal; the per-project list itself may legitimately be
+                # empty when nothing is ticked for the plugins.
+                write_per_project_sequences(sequences_path, data.get("projectPlugins"), healthy=bool(projects))
+            self._send_json(
                 {
-                    "activeProject": data.get("activeProject", ""),
-                    "projects": projects,
-                },
+                    "ok": True,
+                    # Says this server stores envelopes. A page newer than the
+                    # server process (static/ is served per request) checks
+                    # it, because an older server would silently drop them.
+                    "envelopes": True,
+                    "published": publish,
+                    "publishedProject": published_project,
+                    "pending": pending_plugin_files(sequences_path, plugin, data.get("projectPlugins")),
+                }
             )
-            save_json(sequences_path, plugin)
-            # A non-empty project list is the "this save came from a loaded
-            # editor" signal; the per-project list itself may legitimately be
-            # empty when nothing is ticked for the plugins.
-            write_per_project_sequences(sequences_path, data.get("projectPlugins"), healthy=bool(projects))
-            self._send_json({"ok": True})
 
         def log_message(self, fmt, *args):
             pass  # keep the console quiet -- this is a local dev tool
@@ -709,6 +1076,7 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
 
+    ensure_status_dir()
     handler = make_handler(args.screensetup, args.sequences, args.projects)
     httpd = ThreadingHTTPServer(("127.0.0.1", args.port), handler)
 

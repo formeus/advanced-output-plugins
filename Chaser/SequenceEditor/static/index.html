@@ -3,138 +3,665 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>Chaser Sequence Editor</title>
+<link rel="stylesheet" href="/fonts.css">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<!-- Toolbar is now about the PROJECT, not the sequence: which wall you're
-     working on, and pulling its slice layout in from Arena. Sequences moved
-     to the sidebar list. -->
-<div id="toolbar">
-	<span class="toolbar-label">Project</span>
-	<select id="projectSelect" title="Each project keeps its own slice layout, sequences and hidden slices"></select>
-	<button id="newProjectBtn" title="New project — snapshots Arena's current output">+ New</button>
-	<button id="renameProjectBtn">Rename</button>
-	<button id="deleteProjectBtn">Delete</button>
+<!-- Pictograms. One sprite, one 1.75 stroke, referenced with <use> from the
+     markup below and from iconHtml() in app.js. Drawn rather than typed: the
+     old ⟳ ↔ ◉ glyphs changed shape with every font and said nothing without
+     their tooltips. The one filled shape is the disclosure triangle, drawn the
+     way Resolume draws its group headers (▸ closed, turned down when open). -->
+<svg class="sprite" aria-hidden="true" focusable="false">
+	<symbol id="i-publish" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></symbol>
+	<symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" fill="currentColor"/></symbol>
+	<symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor"/></symbol>
+	<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+	<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+	<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 4v4.5h-4.5"/></symbol>
+	<symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+	<symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol>
+	<symbol id="i-left" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></symbol>
+	<symbol id="i-right" viewBox="0 0 24 24"><path d="M10 6l6 6-6 6"/></symbol>
+	<symbol id="i-repeat" viewBox="0 0 24 24"><path d="M4 9h13l-3-3M20 15H7l3 3"/></symbol>
+	<symbol id="i-pingpong" viewBox="0 0 24 24"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></symbol>
+	<symbol id="i-insert" viewBox="0 0 24 24"><rect x="4" y="5" width="6" height="14" rx="1"/><path d="M17 8v8M13 12h8"/></symbol>
+	<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="1.5"/><path d="M5 15V6.5A1.5 1.5 0 0 1 6.5 5H15"/></symbol>
+	<symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/></symbol>
+	<symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+	<symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+	<symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+	<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+	<symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M4 4l16 16M9.9 6A9 9 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4M6.4 7.6C3.9 9.3 2.5 12 2.5 12S6 18.5 12 18.5c1.6 0 3-.4 4.2-1.1"/></symbol>
+	<symbol id="i-reset" viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2.05-4.95"/><path d="M5 4v4.5h4.5"/></symbol>
+	<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.75" r=".6" fill="currentColor"/></symbol>
+	<symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.4" fill="currentColor" stroke="none"/></symbol>
+	<symbol id="i-keys" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h1M9.5 10h1M13 10h1M16.5 10h1M7.5 14h9"/></symbol>
+	<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></symbol>
+	<symbol id="i-export" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 19h14"/></symbol>
+	<symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 3L8 18.5z"/><path d="M13.5 7l3 3"/></symbol>
+	<symbol id="i-chevron" viewBox="0 0 24 24"><path d="M8.5 5.5l8 6.5-8 6.5z" fill="currentColor" stroke="none"/></symbol>
+	<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.75v2.5M12 18.75v2.5M2.75 12h2.5M18.75 12h2.5M5.46 5.46l1.77 1.77M16.77 16.77l1.77 1.77M5.46 18.54l1.77-1.77M16.77 7.23l1.77-1.77"/><circle cx="12" cy="12" r="6.25"/></symbol>
+	<!-- The four modes, drawn as what each one shows: a strip of step
+	     cells, a grid laid over the wall, a fade curve, a test card. -->
+	<symbol id="i-mode-sequences" viewBox="0 0 24 24"><rect x="3" y="7" width="4.5" height="10" rx="1"/><rect x="9.75" y="7" width="4.5" height="10" rx="1"/><rect x="16.5" y="7" width="4.5" height="10" rx="1"/><path d="M4.5 14.5h1.5M11.25 14.5h1.5" stroke-width="2.25"/></symbol>
+	<symbol id="i-mode-factory" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M9 4v16M15 4v16M3 12h18"/></symbol>
+	<symbol id="i-mode-envelopes" viewBox="0 0 24 24"><path d="M3 20h18M3 20V4"/><path d="M3.5 5c3 0 3.5 2 5 6s3 8 12.5 8.5"/></symbol>
+	<symbol id="i-mode-pixelmap" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M3 5l18 14M21 5L3 19"/><circle cx="12" cy="12" r="3.5"/></symbol>
+	<symbol id="i-mode-directions" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M7 12h10M13.5 8.5L17 12l-3.5 3.5"/></symbol>
+	<!-- Directions, drawn the way the canvas draws them: a straight arrow for
+	     Wiper (which way the wipe travels), a run around a frame for Outliner
+	     (which way the line goes, from its first corner). Auto is dashed. -->
+	<symbol id="i-dir-auto" viewBox="0 0 24 24"><path d="M4 12h2.5M9.5 12H12M15 12h4"/><path d="M15.5 8l4 4-4 4"/></symbol>
+	<symbol id="i-dir-right" viewBox="0 0 24 24"><path d="M4 12h15M14.5 7.5L19 12l-4.5 4.5"/></symbol>
+	<symbol id="i-dir-left" viewBox="0 0 24 24"><path d="M20 12H5M9.5 7.5L5 12l4.5 4.5"/></symbol>
+	<symbol id="i-dir-down" viewBox="0 0 24 24"><path d="M12 4v15M7.5 14.5L12 19l4.5-4.5"/></symbol>
+	<symbol id="i-dir-up" viewBox="0 0 24 24"><path d="M12 20V5M7.5 9.5L12 5l4.5 4.5"/></symbol>
+	<symbol id="i-dir-mirror-h" viewBox="0 0 24 24"><path d="M12 8v8M12 12H3.5M6.5 9l-3 3 3 3M12 12h8.5M17.5 9l3 3-3 3"/></symbol>
+	<symbol id="i-dir-mirror-v" viewBox="0 0 24 24"><path d="M8 12h8M12 12V3.5M9 6.5l3-3 3 3M12 12v8.5M9 17.5l3 3 3-3"/></symbol>
+	<symbol id="i-dir-cw" viewBox="0 0 24 24"><circle cx="5" cy="5" r="1.4" fill="currentColor" stroke="none"/><path d="M5 5h14v14H5v-8"/><path d="M2.5 13.5L5 11l2.5 2.5"/></symbol>
+	<symbol id="i-dir-ccw" viewBox="0 0 24 24"><circle cx="5" cy="5" r="1.4" fill="currentColor" stroke="none"/><path d="M5 5v14h14V5h-8"/><path d="M13.5 2.5L11 5l2.5 2.5"/></symbol>
+	<symbol id="i-dir-mirrored" viewBox="0 0 24 24"><circle cx="5" cy="5" r="1.4" fill="currentColor" stroke="none"/><path d="M5 5h14v9M16.5 11.5L19 14l2.5-2.5"/><path d="M5 5v14h9M11.5 16.5L14 19l-2.5 2.5"/></symbol>
+	<!-- The Monitor: a screen with a play mark -- what Resolume is playing. -->
+	<symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="1.5"/><path d="M8.5 20h7M12 16.5V20"/><path d="M10.5 8.2l4 2.3-4 2.3z" fill="currentColor"/></symbol>
+	<symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v10M7.5 9.5L12 14l4.5-4.5"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/></symbol>
+	<symbol id="i-tempo" viewBox="0 0 24 24"><path d="M9 4h6l3.5 16h-13z"/><path d="M12 15l4-8"/></symbol>
+	<symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M4 7h3.5c4.5 0 4.5 10 9 10H20M4 17h3.5c1.6 0 2.6-1.3 3.4-3M13.1 10c.8-1.7 1.8-3 3.4-3H20M17 4l3 3-3 3M17 14l3 3-3 3"/></symbol>
+</svg>
 
-	<!-- Whether this project appears in the plugins' Project dropdown.
-	     Resolume draws an option parameter as a row of segments while they
-	     fit, so a dozen projects becomes an unreadable row of slivers —
-	     untick the walls you're not using today. ◉/○ in the dropdown above
-	     shows the state of every project at a glance. -->
-	<label id="exposeLabel" title="Offer this project in the plugins' Project dropdown">
-		<input type="checkbox" id="exposeCheckbox">
-		In plugins
-		<span id="exposeInfo"></span>
-	</label>
+<!-- The toolbar: one dense strip, the way Arena's transport strip is one
+     strip. Which wall, where its slices come from, the state of the files
+     Resolume plays, history, help, the monitor and settings. Groups are
+     separated by black, as Arena separates them; nothing here is a band.
 
-	<span class="toolbar-sep"></span>
+     Live / Hold lives in Settings (gear) now: Live is the normal case and
+     needs nothing on screen beyond the status line at the bottom. Hold puts
+     an amber chip and Publish here, and the two failures that must never go
+     unnoticed -- a save that did not land, a Hold that does not hold -- are
+     red chips in this strip. -->
+<header id="workBar" aria-label="Project, plugins and history">
+	<div class="bar-group" id="projectGroup">
+		<label class="field-label" for="projectSelect">Wall</label>
+		<select id="projectSelect" title="Each project keeps its own slice layout, sequences and hidden slices"></select>
+
+		<!-- Project admin lives behind one menu: it happens a few times a
+		     week, and it used to take four of the toolbar's eleven slots. -->
+		<details class="menu" id="projectMenu">
+			<summary class="icon-btn" aria-label="Project actions" title="Project actions">
+				<svg class="icon"><use href="#i-more"/></svg>
+			</summary>
+			<div class="menu-panel" role="group" aria-label="Project actions">
+				<button id="newProjectBtn" title="New project — snapshots Arena's current output">
+					<svg class="icon"><use href="#i-plus"/></svg>New project…
+				</button>
+				<button id="renameProjectBtn"><svg class="icon"><use href="#i-pencil"/></svg>Rename…</button>
+				<button id="deleteProjectBtn" class="danger"><svg class="icon"><use href="#i-trash"/></svg>Delete…</button>
+				<!-- Whether this project appears in the plugins' Project
+				     dropdown. Resolume draws an option parameter as a row of
+				     segments while they fit, so a dozen projects becomes an
+				     unreadable row of slivers -- untick the walls you're not
+				     using today. -->
+				<label id="exposeLabel" class="menu-check" title="Offer this project in the plugins' Project dropdown">
+					<span>Offer in the plugins' Project list</span>
+					<span id="exposeInfo"></span>
+					<input type="checkbox" id="exposeCheckbox">
+				</label>
+			</div>
+		</details>
+	</div>
 
 	<!-- Where this project's slices come from: Resolume's live Advanced
-	     Output, or one of the screen setups saved from Output > Save Screen
-	     Setup. Picking a saved one means you never have to load it in Arena
-	     first. -->
-	<span class="toolbar-label">Slices from</span>
-	<select id="sourceSelect" title="Live Advanced Output, or a saved screen setup preset"></select>
+	     Output, or a screen setup saved from Output > Save Screen Setup. -->
+	<div class="bar-group" id="sourceGroup">
+		<label class="field-label" for="sourceSelect">Slices from</label>
+		<select id="sourceSelect" title="Live Advanced Output, or a saved screen setup preset"></select>
+		<button id="refreshBtn" title="Re-read slices from the selected source" aria-label="Refresh slices">
+			<svg class="icon"><use href="#i-refresh"/></svg><span>Refresh</span>
+		</button>
+		<!-- Shown when the source file changed since this project's last pull.
+		     In words, not only a dot: it means "the wall you see here may be
+		     out of date". Amber, the "not yet" colour. -->
+		<span id="refreshDot" class="dot stamp-warn" role="status">Source changed</span>
+		<span id="captureInfo"></span>
+	</div>
 
-	<!-- Pulls that source into THIS project. The dot lights up when the
-	     source file has changed since the last pull. -->
-	<button id="refreshBtn" title="Re-read slices from the selected source">
-		<span id="refreshDot" class="dot"></span>&#8635; Refresh
-	</button>
-	<span id="captureInfo"></span>
+	<!-- The state of the files Resolume plays. Empty in Live with every save
+	     landing -- which is the normal case and needs nothing on screen.
+	     Hold: an amber chip and Publish (mint when something is held back).
+	     Failures: red chips, sticky until they are resolved. -->
+	<div class="bar-group" id="stateGroup">
+		<span id="holdChip" class="chip chip-hold" role="status" aria-live="polite"></span>
+		<button id="publishBtn" disabled
+			title="Write the held changes to the files Resolume plays">
+			<svg class="icon"><use href="#i-publish"/></svg><span>Publish</span>
+		</button>
+		<span id="pendingInfo" class="chip chip-danger" role="status" aria-live="polite"></span>
+		<span id="savedIndicator" class="chip chip-danger" role="status" aria-live="polite">Saved</span>
+	</div>
 
-	<span id="savedIndicator">Saved</span>
-</div>
+	<!-- Covers sequences, steps, hide/show, projects and pixelmap settings.
+	     Switching project in the dropdown clears the history. -->
+	<div class="bar-group" id="historyGroup">
+		<button id="undoBtn" disabled title="Undo (⌘Z)" aria-label="Undo"><svg class="icon"><use href="#i-undo"/></svg><span>Undo</span></button>
+		<button id="redoBtn" disabled title="Redo (⇧⌘Z)" aria-label="Redo"><svg class="icon"><use href="#i-redo"/></svg><span>Redo</span></button>
+	</div>
 
-<!-- Second toolbar row: what the canvas is FOR. Sequences is the chase
-     builder; Pixelmap draws the same slices as LED test cards and exports
-     them as PNGs. Same project, same slice layout, same state file. -->
-<div id="modeBar">
-	<button id="modeSequencesBtn" class="mode-btn current">Sequences</button>
-	<button id="modePixelmapBtn" class="mode-btn">Pixelmap</button>
+	<div class="bar-group" id="helpGroup">
+		<details class="menu" id="keyHelpMenu">
+			<summary id="keyHelp" class="text-btn" title="Keyboard shortcuts" aria-label="Keyboard shortcuts"><svg class="icon"><use href="#i-keys"/></svg><span>Keys</span></summary>
+			<div class="menu-panel menu-right keys-panel">
+				<p class="menu-group">Steps</p>
+				<dl>
+					<dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous / next step</dd>
+					<dt><kbd>⇧←</kbd> <kbd>⇧→</kbd></dt><dd>Move the step left / right</dd>
+					<dt><kbd>⌥→</kbd> <kbd>⌥←</kbd></dt><dd>Add a step at the end / remove the last</dd>
+					<dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>Jump to step</dd>
+					<dt><kbd>+</kbd> <kbd>Insert</kbd></dt><dd>Insert an empty step after</dd>
+					<dt><kbd>⌘D</kbd></dt><dd>Duplicate the step</dd>
+					<dt><kbd>⌘C</kbd> <kbd>⌘V</kbd></dt><dd>Copy the step / paste it over the current one</dd>
+					<dt><kbd>Delete</kbd></dt><dd>Delete the step</dd>
+					<dt><kbd>Space</kbd></dt><dd>Play / stop · <kbd>Esc</kbd> stops</dd>
+					<dt><kbd>⌘+</kbd> <kbd>⌘−</kbd> <kbd>⌘0</kbd></dt><dd>Zoom in / out / fit</dd>
+					<dt><kbd>⌘Z</kbd> <kbd>⇧⌘Z</kbd></dt><dd>Undo / redo</dd>
+					<dt><kbd>Delete</kbd> · Factory</dt><dd>Remove the selected grid border</dd>
+					<dt><kbd>Delete</kbd> · Envelopes</dt><dd>Remove the selected anchors</dd>
+				</dl>
+				<p class="menu-group">Mouse</p>
+				<p>Drag across slices to paint them all on (or off). Drag on empty
+				space for a box: it switches the slices whose centre it holds;
+				<kbd>⇧</kbd> lights them, <kbd>⌘</kbd> turns them off,
+				<kbd>⌥</kbd> hides or shows them.</p>
+				<p>Drag a step onto another to copy it there; hold over the
+				target for half a second to copy it to every step at that
+				distance, to the end. <kbd>Esc</kbd> cancels.</p>
+				<p>Pinch or <kbd>⌘</kbd>-scroll zooms, two-finger scroll or
+				<kbd>Space</kbd>-drag pans.</p>
+			</div>
+		</details>
+	</div>
 
-	<span class="pixelmap-only toolbar-sep"></span>
+	<!-- Monitor: what the plugin instances in Resolume say they are playing
+	     (monitor.js, polled from /api/status while this window is visible).
+	     Read-only. The count is always in view; the list opens on click. An
+	     instance whose screen setup or slice count does not match its
+	     project gets the amber "not yet / out of date" stamp, the same
+	     meaning as Source changed next to Refresh. -->
+	<div class="bar-group" id="monitorGroup">
+		<details class="menu" id="monitorMenu">
+			<summary id="monitorSummary" class="text-btn" aria-label="Plugin monitor" title="Plugin instances reporting from Resolume">
+				<svg class="icon"><use href="#i-monitor"/></svg><span id="monitorCount" class="count">0<span class="unit"> playing</span></span>
+				<span id="monitorWarn" class="dot stamp-warn" role="status"></span>
+			</summary>
+			<div class="menu-panel menu-right monitor-panel" role="group" aria-label="Playing in Resolume">
+				<p class="menu-group">Playing in Resolume</p>
+				<ul id="monitorList" aria-live="off"></ul>
+				<p id="monitorNote" class="fx-note"></p>
+			</div>
+		</details>
+	</div>
 
-	<!-- Input draws into the composition (InputRect); Output draws into each
-	     physical screen (OutputRect), which can be a different resolution
-	     entirely. -->
-	<span class="pixelmap-only toolbar-label">Map</span>
-	<select id="viewSelect" class="pixelmap-only" title="Input = composition map, Output = physical screen map">
-		<option value="input">Input</option>
-		<option value="output">Output</option>
-	</select>
-
-	<!-- Only appears when the Output really is more than one screen. -->
-	<span id="screenSelectWrap" class="pixelmap-only">
-		<span class="toolbar-label">Screen</span>
-		<select id="screenSelect"></select>
-	</span>
-
-	<button id="setFolderBtn" class="pixelmap-only" title="Where the exported PNGs go">Set Folder</button>
-	<button id="savePixelmapBtn" class="pixelmap-only" title="Export PNG — one per screen in Output view">Save</button>
-	<span id="exportInfo" class="pixelmap-only"></span>
-</div>
+	<!-- Settings. Live / Hold is a setting now: Live (off) is the normal
+	     case, and the stored value is still `pluginMode` in
+	     ChaserProjects.json, so the app and a browser agree. A checkbox in a
+	     label rather than a button, so a click keeps the menu open and shows
+	     its new state. -->
+	<div class="bar-group" id="settingsGroup">
+		<details class="menu" id="settingsMenu">
+			<summary class="icon-btn" aria-label="Settings" title="Settings">
+				<svg class="icon"><use href="#i-gear"/></svg>
+			</summary>
+			<div class="menu-panel menu-right settings-panel" role="group" aria-label="Settings">
+				<p class="menu-group">Plugins</p>
+				<label class="menu-check" id="holdLabel" for="holdToggle">
+					<span>Hold edits until Publish</span>
+					<input type="checkbox" id="holdToggle" role="switch" aria-describedby="holdHelp">
+				</label>
+				<p class="menu-help" id="holdHelp">Off: every edit reaches Resolume right
+				away. On: edits are saved, but Resolume keeps playing the last
+				published version until you press Publish.</p>
+			</div>
+		</details>
+	</div>
+</header>
 
 <div id="main">
-	<canvas id="stageCanvas"></canvas>
+	<!-- What the canvas is FOR. Same project, same slices, same state file.
+	     A rail down the left rather than tabs in the work bar: four modes
+	     did not fit that bar at the app's 900 px minimum, and a rail reads
+	     like the corridor directory it is -- where you are, where else you
+	     can go. -->
+	<nav id="modeBar" class="mode-rail" aria-label="Mode">
+		<button id="modeSequencesBtn" class="mode-btn current" aria-pressed="true" title="Sequences: click slices into steps">
+			<svg class="icon"><use href="#i-mode-sequences"/></svg><span>Sequences</span>
+		</button>
+		<button id="modeFactoryBtn" class="mode-btn" aria-pressed="false" title="Factory: generate a sequence from a grid over the wall">
+			<svg class="icon"><use href="#i-mode-factory"/></svg><span>Factory</span>
+		</button>
+		<button id="modeDirectionsBtn" class="mode-btn" aria-pressed="false" title="Directions: which way Wiper wipes and Outliner's line runs, per slice">
+			<svg class="icon"><use href="#i-mode-directions"/></svg><span>Directions</span>
+		</button>
+		<button id="modeEnvelopesBtn" class="mode-btn" aria-pressed="false" title="Envelopes: draw how a hit fades over its last step">
+			<svg class="icon"><use href="#i-mode-envelopes"/></svg><span>Envelopes</span>
+		</button>
+		<button id="modePixelmapBtn" class="mode-btn" aria-pressed="false" title="Pixelmap: LED test cards and PNG export">
+			<svg class="icon"><use href="#i-mode-pixelmap"/></svg><span>Pixelmap</span>
+		</button>
+	</nav>
 
-	<!-- Pixelmap inspector. Generated entirely from PIXELMAP_SCHEMA in
-	     pixelmap.js — Project applies to every screen, the rest to the
-	     selected slice(s), or to the defaults when nothing is selected. -->
-	<aside id="inspector"></aside>
+	<div id="stage">
+		<canvas id="stageCanvas" aria-label="The wall: click or drag across slices to light them in the current step; drag on empty space to box-select"></canvas>
+		<!-- Envelopes: the fade curve, on a canvas of its own (its own
+		     coordinates, none of the wall's mouse handling). -->
+		<canvas id="envCanvas" aria-label="Envelope curve: drag anchors and handles, double-click the line to add an anchor, double-click an anchor to delete it, right-click a segment to make it straight"></canvas>
+		<!-- How the wall is LOOKED AT, never what it is: zoom and slice names.
+		     The one piece of chrome on the canvas, by request; it sits in the
+		     corner the fit margin leaves free, and is per viewer (labels in
+		     localStorage, zoom not stored at all). -->
+		<div id="canvasTools" role="group" aria-label="View">
+			<label id="labelModeWrap" title="Slice names on the wall">
+				<span class="sr-only">Slice names</span>
+				<select id="labelModeSelect">
+					<option value="always">Names: always</option>
+					<option value="hover">Names: on hover</option>
+					<option value="off">Names: off</option>
+				</select>
+			</label>
+			<button id="zoomOutBtn" class="icon-btn" aria-label="Zoom out" title="Zoom out (⌘−)"><svg class="icon"><use href="#i-minus"/></svg></button>
+			<output id="zoomReadout" title="Zoom, where 100% is the whole wall fitting the canvas">100%</output>
+			<button id="zoomInBtn" class="icon-btn" aria-label="Zoom in" title="Zoom in (⌘+)"><svg class="icon"><use href="#i-plus"/></svg></button>
+			<button id="zoomFitBtn" title="Fit the wall to the canvas (⌘0)">Fit</button>
+		</div>
+	</div>
 
-	<aside id="sidebar">
-		<!-- Sequences. Only the ones you build by hand appear here; the
-		     generated patterns (L-R, PINGPONG, ODD/EVEN, CENTER OUT, RND)
-		     are maintained automatically and only ever show up in Resolume's
-		     own Sequence dropdown. -->
-		<div class="sidebar-head">
-			<span>Sequences</span>
-			<!-- Manual re-run of the same remap that a Refresh offers, for
-			     when you want it after the fact (or for sequences authored
-			     before positions were recorded at all). -->
-			<button id="remapBtn" class="head-btn" title="Recalculate sequences for the current slice positions">⟳</button>
-			<button id="newSequenceBtn" class="head-btn" title="New sequence">+</button>
-		</div>
-		<ul id="sequenceList"></ul>
-		<div class="sidebar-note" id="generatedNote"></div>
+	<!-- Pixelmap inspector, generated from PIXELMAP_SCHEMA in pixelmap.js by
+	     inspector.js: a Slices scope (the selection, or the defaults every
+	     slice inherits when nothing is selected) and a Project scope. -->
+	<aside id="inspector" aria-label="Pixelmap settings"></aside>
 
-		<!-- Slice list. Hiding a slice here removes it from the plugins
-		     entirely: it is never lit, and it also stops taking part in the
-		     point-in-quad hit test, so an overlapping slice underneath
-		     becomes reachable. -->
-		<div class="sidebar-head">
-			<span>Slices</span>
-			<span id="visibleCount"></span>
+	<aside id="sidebar" aria-label="Sequences and slices">
+		<section class="side-section" id="sequenceSection">
+			<!-- Only the sequences you build by hand appear here; the generated
+			     patterns are maintained automatically and only ever show up in
+			     Resolume's own Sequence dropdown. -->
+			<div class="side-head">
+				<h2>Sequences</h2>
+				<button id="newSequenceBtn" class="text-btn" title="New sequence">
+					<svg class="icon"><use href="#i-plus"/></svg>New
+				</button>
+				<!-- The two things done to the whole list, a few times a week:
+				     behind one menu, so the head fits the narrow sidebar and
+				     New keeps its word. -->
+				<details class="menu" id="sequenceMenu">
+					<summary class="icon-btn" aria-label="Sequence list actions" title="Sequence list actions">
+						<svg class="icon"><use href="#i-more"/></svg>
+					</summary>
+					<div class="menu-panel menu-right" role="group" aria-label="Sequence list actions">
+						<!-- Lays another wall's sequences onto this one by their
+						     recorded positions (import.js). -->
+						<button id="importSequencesBtn" title="Copy sequences from another project, re-placed on this wall by position">
+							<svg class="icon"><use href="#i-import"/></svg>Import from another project…
+						</button>
+						<!-- Manual re-run of the remap a Refresh offers. -->
+						<button id="remapBtn" title="Recalculate every sequence for the current slice positions">
+							<svg class="icon"><use href="#i-refresh"/></svg>Remap to current positions…
+						</button>
+					</div>
+				</details>
+			</div>
+			<ul id="sequenceList" aria-label="Sequences"></ul>
+			<details class="hint" id="generatedHint">
+				<summary><svg class="icon"><use href="#i-info"/></svg>Automatic patterns</summary>
+				<p id="generatedNote"></p>
+			</details>
+		</section>
+
+		<!-- Hiding a slice removes it from the plugins entirely: it is never
+		     lit, and it stops taking part in the point-in-quad hit test, so an
+		     overlapping slice underneath becomes reachable. -->
+		<section class="side-section" id="sliceSection">
+			<div class="side-head">
+				<h2>Slices</h2>
+				<span id="visibleCount" class="count"></span>
+			</div>
+			<!-- Views: All is the hidden list as it always was; a custom view
+			     is a named set of visible slices. The eye below edits the view
+			     picked here, and the plugins with a View dropdown (Random,
+			     Outliner, Tiler) offer the same names. -->
+			<div class="view-row">
+				<label class="field-label" for="activeViewSelect">View</label>
+				<select id="activeViewSelect" title="Which slices the list, the wall and the Factory work with"></select>
+				<details class="menu" id="viewMenu">
+					<summary class="icon-btn" aria-label="View actions" title="View actions">
+						<svg class="icon"><use href="#i-more"/></svg>
+					</summary>
+					<div class="menu-panel menu-right" role="group" aria-label="View actions">
+						<button id="newViewBtn"><svg class="icon"><use href="#i-plus"/></svg>New view…</button>
+						<button id="duplicateViewBtn"><svg class="icon"><use href="#i-copy"/></svg>Duplicate this view…</button>
+						<button id="renameViewBtn"><svg class="icon"><use href="#i-pencil"/></svg>Rename…</button>
+						<button id="moveViewUpBtn"><svg class="icon"><use href="#i-up"/></svg>Move up</button>
+						<button id="moveViewDownBtn"><svg class="icon"><use href="#i-down"/></svg>Move down</button>
+						<button id="deleteViewBtn" class="danger"><svg class="icon"><use href="#i-trash"/></svg>Delete…</button>
+					</div>
+				</details>
+			</div>
+			<div class="side-actions">
+				<button id="showAllBtn" class="text-btn">Show all</button>
+				<button id="hideAllBtn" class="text-btn">Hide all</button>
+			</div>
+			<ul id="sliceList" aria-label="Slices"></ul>
+		</section>
+	</aside>
+
+	<!-- Factory: the settings that turn the grid on the wall into the
+	     current sequence's steps. Saved on that sequence. -->
+	<aside id="factoryPanel" class="side-panel" aria-label="Factory">
+		<div class="side-head">
+			<h2>Factory</h2>
+			<button id="factoryNewBtn" class="text-btn" title="A new sequence from these settings and this grid">
+				<svg class="icon"><use href="#i-plus"/></svg>New from Factory
+			</button>
 		</div>
-		<div class="sidebar-actions">
-			<button id="showAllBtn">Show all</button>
-			<button id="hideAllBtn">Hide all</button>
+		<div class="fx-body">
+			<label class="fx-row" for="factorySequenceSelect"><span class="field-label">Sequence</span>
+				<select id="factorySequenceSelect"></select>
+			</label>
+			<p id="factoryState" class="fx-note" aria-live="polite"></p>
+			<label class="fx-row" for="factoryPresetSelect"><span class="field-label">Start from</span>
+				<select id="factoryPresetSelect" title="The built-in patterns, exactly as the plugins' Pattern list plays them">
+					<option value="">Custom</option>
+					<option value="L-R">L-R</option>
+					<option value="R-L">R-L</option>
+					<option value="T-B">T-B</option>
+					<option value="B-T">B-T</option>
+					<option value="PINGPONG">PINGPONG</option>
+					<option value="ODD-EVEN">ODD-EVEN</option>
+					<option value="CENTER OUT">CENTER OUT</option>
+					<option value="RND">RND</option>
+				</select>
+			</label>
+			<label class="fx-row" for="factoryDirection"><span class="field-label">Direction</span>
+				<select id="factoryDirection">
+					<option value="horizontal">Horizontal</option>
+					<option value="vertical">Vertical</option>
+					<option value="row">Row</option>
+					<option value="column">Column</option>
+					<option value="random">Random</option>
+					<option value="centre">Centre out</option>
+				</select>
+			</label>
+			<label class="fx-row" for="factoryBlock"><span class="field-label">Block</span>
+				<input type="number" id="factoryBlock" min="1" step="1" value="1" title="Slices (or rows / columns) lit together in each step">
+			</label>
+			<label class="fx-row" for="factoryModulo"><span class="field-label">Modulo</span>
+				<input type="number" id="factoryModulo" min="0" step="1" placeholder="Off" title="Repeat every N: the sequence gets exactly N steps (2 = odd / even). Empty or 0 = off">
+			</label>
+			<!-- The less-used half behind one disclosure. The count on the
+			     summary says how many of them are switched on even while it is
+			     closed, so a closed More never hides a setting that is doing
+			     something. -->
+			<details class="fx-more" id="factoryMore">
+				<summary><svg class="icon fx-more-chevron"><use href="#i-chevron"/></svg>More<span id="factoryMoreCount" class="fx-more-count"></span></summary>
+				<div class="fx-more-body">
+					<!-- Toggles drawn as toggles: a tick box in front of the
+					     axis, so they never read as text fields. -->
+					<div class="fx-row"><span class="field-label">Flip</span>
+						<span class="toggle-row" role="group" aria-label="Flip">
+							<button id="factoryFlipX" class="toggle-btn" aria-pressed="false" title="Flip X: start from the right and run backwards">X</button>
+							<button id="factoryFlipY" class="toggle-btn" aria-pressed="false" title="Flip Y: start from the bottom and run backwards">Y</button>
+						</span>
+					</div>
+					<div class="fx-row"><span class="field-label">Mirror</span>
+						<span class="toggle-row" role="group" aria-label="Mirror">
+							<button id="factoryMirrorX" class="toggle-btn" aria-pressed="false" title="Mirror X: also light each slice's counterpart across the grid's middle, left to right">X</button>
+							<button id="factoryMirrorY" class="toggle-btn" aria-pressed="false" title="Mirror Y: also light each slice's counterpart across the grid's middle, top to bottom">Y</button>
+						</span>
+					</div>
+					<!-- Same parameter-row shape as Flip / Mirror: the name in the
+					     label column, the toggle where the controls are. -->
+					<div class="fx-row"><label class="field-label" for="factoryPingPong">Ping-pong</label>
+						<span class="fx-toggle"><input type="checkbox" id="factoryPingPong"><span class="fx-hint">there and back</span></span>
+					</div>
+					<div class="fx-row" title="Put the finished steps in a random order (seeded: the same until Re-roll)"><label class="field-label" for="factoryShuffle">Shuffle</label>
+						<span class="fx-toggle"><input type="checkbox" id="factoryShuffle">
+							<button id="factoryReroll" title="Another random order (Shuffle and Random)"><svg class="icon"><use href="#i-shuffle"/></svg>Re-roll</button>
+						</span>
+					</div>
+				</div>
+			</details>
 		</div>
-		<ul id="sliceList"></ul>
+		<div class="side-head fx-grid-head">
+			<h2>Grid</h2>
+			<span id="factoryGridCount" class="count"></span>
+			<button id="factoryResetGrid" class="text-btn" title="Cluster the visible slices into rows and columns again">
+				<svg class="icon"><use href="#i-reset"/></svg>Reset grid
+			</button>
+		</div>
+		<details class="hint" id="factoryHint" open>
+			<summary><svg class="icon"><use href="#i-info"/></svg>Editing the grid</summary>
+			<p>Drag a border to move it. Click one and press <kbd>Delete</kbd> to remove it.
+			<kbd>⌥</kbd>-drag a border to pull out a copy, or <kbd>⌥</kbd>-drag on the wall
+			to draw a new one: down for a column border, across for a row border.
+			Each sequence keeps its own grid. Hand edits made in Sequences stay
+			until you change a setting here again.</p>
+		</details>
+	</aside>
+
+	<!-- Directions: per slice, which way Wiper wipes and which way Outliner's
+	     line runs (directions.js). The canvas shows one plugin's arrows at a
+	     time; the menu on a right-click shows both. -->
+	<aside id="directionsPanel" class="side-panel" aria-label="Directions">
+		<div class="side-head">
+			<h2>Directions</h2>
+			<span id="dirSetCount" class="count"></span>
+		</div>
+		<div class="fx-body">
+			<div class="tabs dir-target" role="group" aria-label="Plugin shown and edited">
+				<button id="dirTargetWiper" class="mode-btn current" aria-pressed="true" title="Show and edit Wiper's directions">Wiper</button>
+				<button id="dirTargetOutliner" class="mode-btn" aria-pressed="false" title="Show and edit Outliner's directions">Outliner</button>
+			</div>
+			<p id="dirTargetNote" class="fx-note"></p>
+		</div>
+		<div class="side-head dir-sel-head">
+			<h2>Selection</h2>
+			<span id="dirSelCount" class="count"></span>
+			<button id="dirSelectAllBtn" class="text-btn" title="Select every slice the plugins see (⌘A)">All</button>
+			<button id="dirClearSelBtn" class="text-btn" title="Clear the selection (Esc)">Clear</button>
+		</div>
+		<div class="fx-body">
+			<div id="dirPresetGrid" class="dir-presets" role="group" aria-label="Set the selected slices"></div>
+			<button id="dirResetBtn" class="dir-reset" title="Wiper and Outliner both back to Auto for the selected slices">
+				<svg class="icon"><use href="#i-reset"/></svg>Both plugins to Auto
+			</button>
+			<p id="dirReadout" class="fx-note dir-readout" aria-live="off"></p>
+		</div>
+		<details class="hint" id="directionsHint">
+			<summary><svg class="icon"><use href="#i-info"/></svg>Setting directions</summary>
+			<p>Click a slice to step it to the next direction. <kbd>⇧</kbd>-click or drag
+			a box to select; clicking a selected slice moves the whole selection on
+			together. Right-click a slice for every value of both plugins.
+			<kbd>⌘A</kbd> selects all, <kbd>Esc</kbd> clears.</p>
+			<p>Solid arrows are set here; dashed ones are Auto, drawn as the plugin
+			works it out. A direction belongs to the slice name: it is the same in
+			every view and survives a Refresh.</p>
+		</details>
+		<div class="side-head">
+			<h2>Slices</h2>
+			<span class="count dir-cols" aria-hidden="true">Wiper · Outliner</span>
+		</div>
+		<ul id="dirSliceList" aria-label="Slices and their directions"></ul>
+	</aside>
+
+	<!-- Envelopes: one list for every project, the curve of the selected one
+	     on the canvas, its selected anchor in numbers. -->
+	<aside id="envelopePanel" class="side-panel" aria-label="Envelopes">
+		<div class="side-head">
+			<h2>Envelopes</h2>
+			<button id="newEnvelopeBtn" class="text-btn" title="New envelope"><svg class="icon"><use href="#i-plus"/></svg>New</button>
+		</div>
+		<ul id="envelopeList" aria-label="Envelopes"></ul>
+		<div class="side-head">
+			<h2>Anchor</h2>
+		</div>
+		<div class="fx-body">
+			<label class="fx-row" for="envXInput"><span class="field-label">Time</span>
+				<input type="number" id="envXInput" min="0" max="1" step="0.01" title="Where in the step, 0 to 1">
+			</label>
+			<label class="fx-row" for="envYInput"><span class="field-label">Level</span>
+				<input type="number" id="envYInput" min="0" max="1" step="0.01" title="Opacity, 0 to 1">
+			</label>
+			<p id="envAnchorNote" class="fx-note"></p>
+		</div>
+		<details class="hint" id="envelopeHint" open>
+			<summary><svg class="icon"><use href="#i-info"/></svg>Drawing a curve</summary>
+			<p>Double-click the line to add an anchor, double-click an anchor to
+			delete it. Drag anchors and handles; <kbd>⇧</kbd> keeps to one axis,
+			<kbd>⌘</kbd> lets go of the grid, <kbd>⌥</kbd> on a handle breaks the
+			tangent. Drag on empty space to select several. Right-click a segment
+			to make it straight.</p>
+			<p>The curve shapes the last step of a hit, after Echoes. The plugins
+			list it under Envelope by name: renaming or deleting one makes the
+			instances using it fall back to Linear.</p>
+		</details>
 	</aside>
 </div>
 
-<div id="stepBar">
-	<button id="playBtn">&#9654; Play</button>
-	<!-- Fill / Fill Ping-Pong / Clear, matching the reference product's
-	     three buttons to the left of the first step. -->
-	<button id="fillBtn" title="Repeat the filled steps to fill the sequence">&rarr;</button>
-	<button id="fillPingPongBtn" title="Fill the sequence in ping-pong: 1-2-3-4-5-4-3-2-...">&harr;</button>
-	<button id="clearStepsBtn" title="Clear every step of this sequence">&#10005;</button>
-	<div id="stepButtons"></div>
-	<button id="addStepBtn" title="Add step">+</button>
-	<button id="removeStepBtn" title="Remove current step">&minus;</button>
+<!-- Sequences: transport on top, step tools under it. -->
+<div id="stepBar" role="group" aria-label="Steps">
+	<div class="step-row" id="transportRow">
+		<button id="playBtn" class="play-btn"><svg class="icon"><use href="#i-play"/></svg><span>Play</span></button>
+
+		<!-- Preview only: plays the sequence the way Chaser would with Step on
+		     BPM Sync at this rate, with the plugin's Echoes/Sustain/Release
+		     envelope. Writes nothing; the real values live on the plugin.
+		     Behind a popover so the step strip -- the thing actually being
+		     edited -- keeps this row's width at every window size; the summary
+		     still shows the tempo and the envelope at a glance. -->
+		<details class="menu menu-up menu-up-left" id="previewMenu">
+			<summary id="previewSummary" class="preview-summary" title="Preview settings: tempo, Echoes, Sustain / Release, Envelope">
+				<svg class="icon"><use href="#i-tempo"/></svg>
+				<span id="previewSummaryText" class="preview-summary-text"></span>
+			</summary>
+			<div class="menu-panel preview-panel" id="previewControls" role="group" aria-label="Play preview">
+				<p class="menu-group">Preview</p>
+				<label class="fx-row" title="Preview tempo"><span class="field-label">BPM</span><input type="number" id="bpmInput" min="1" max="999" step="1" value="120"></label>
+				<label class="fx-row" title="Steps per beat"><span class="field-label">Steps / beat</span>
+					<select id="stepsPerBeatSelect">
+						<option value="1" data-short="1">1 step / beat</option>
+						<option value="2" data-short="2">2 steps / beat</option>
+						<option value="4" data-short="4">4 steps / beat</option>
+					</select>
+				</label>
+				<label class="fx-row" title="Echoes: hold each hit fully on for this many extra steps (plugin default 0)"><span class="field-label">Echoes</span><input type="number" id="echoesInput" min="0" max="8" step="0.5" value="0"></label>
+				<!-- The plugins' Envelope dropdown: Linear is Sus/Rel, anything
+				     else is a curve from Envelopes and greys Sus/Rel out. -->
+				<label class="fx-row" title="Envelope: the shape of the final step's fade (Linear = Sustain / Release)"><span class="field-label">Envelope</span>
+					<select id="envelopeSelect" aria-label="Envelope"><option value="">Linear</option></select>
+				</label>
+				<label class="fx-row" title="Sustain: fraction of the final step held on (plugin default 0.2)"><span class="field-label">Sustain</span><input type="number" id="sustainInput" min="0" max="1" step="0.05" value="0.2"></label>
+				<label class="fx-row" title="Release: fraction of the final step by which the fade reaches 0 (plugin default 0.8)"><span class="field-label">Release</span><input type="number" id="releaseInput" min="0" max="1" step="0.05" value="0.8"></label>
+				<p class="fx-note">Only the preview here. The plugin's own values are set in Resolume.</p>
+			</div>
+		</details>
+
+		<!-- Only the strip scrolls; Play and Add never leave the screen. -->
+		<div id="stepScroller">
+			<div id="stepButtons" role="group" aria-label="Steps of this sequence"></div>
+		</div>
+		<button id="addStepBtn" class="icon-btn" aria-label="Add step at the end" title="Add a step at the end (⌥→)"><svg class="icon"><use href="#i-plus"/></svg></button>
+		<!-- The sequence's length as a number: growing appends empty steps,
+		     shrinking asks first when it would drop steps that light slices. -->
+		<label id="stepCountLabel" title="Number of steps (1–1024)">
+			<span class="step-count-word">Steps</span>
+			<input type="number" id="stepCountInput" min="1" max="1024" step="1" value="1" aria-label="Number of steps">
+		</label>
+	</div>
+
+	<div class="step-row" id="toolsRow">
+		<span id="stepOps" role="group" aria-label="Current step">
+			<span class="row-label" id="stepPosition" aria-live="off">Step</span>
+			<button id="moveStepLeftBtn" class="icon-btn" aria-label="Move step left" title="Move the current step left (⇧←)"><svg class="icon"><use href="#i-left"/></svg></button>
+			<button id="moveStepRightBtn" class="icon-btn" aria-label="Move step right" title="Move the current step right (⇧→)"><svg class="icon"><use href="#i-right"/></svg></button>
+			<button id="insertStepBtn" aria-label="Insert step" title="Insert an empty step after the current one (+ or Insert)"><svg class="icon"><use href="#i-insert"/></svg><span class="tool-word">Insert</span></button>
+			<button id="duplicateStepBtn" aria-label="Duplicate step" title="Duplicate the current step (⌘D)"><svg class="icon"><use href="#i-copy"/></svg><span class="tool-word">Duplicate</span></button>
+			<button id="removeStepBtn" aria-label="Delete step" title="Delete the current step (Delete / Backspace; ⌘Z restores it)"><svg class="icon"><use href="#i-minus"/></svg><span class="tool-word">Delete</span></button>
+		</span>
+
+		<!-- Fill / Fill Ping-Pong / Clear, the reference product's three
+		     buttons. Clear only empties steps (✕ in the sidebar deletes a
+		     whole sequence), and it asks first. -->
+		<span id="fillOps" role="group" aria-label="Whole sequence">
+			<span class="row-label">Fill</span>
+			<button id="fillBtn" aria-label="Fill by repeating" title="Repeat the filled steps to fill the sequence"><svg class="icon"><use href="#i-repeat"/></svg><span class="tool-word">Repeat</span></button>
+			<button id="fillPingPongBtn" aria-label="Fill in ping-pong" title="Fill the sequence in ping-pong: 1-2-3-4-5-4-3-2-..."><svg class="icon"><use href="#i-pingpong"/></svg><span class="tool-word">Ping-pong</span></button>
+			<button id="clearStepsBtn" class="danger" title="Clear every step of this sequence (asks first)">Clear…</button>
+		</span>
+
+		<!-- The "click slices in order" flow: a click that turns slices ON
+		     moves on to the next step, appending one at the end. -->
+		<label id="autoAdvanceLabel" title="After a click that turns slices on, move to the next step (adding one at the end)">
+			<input type="checkbox" id="autoAdvanceCheckbox">
+			Auto-advance
+		</label>
+
+		<!-- Names what the picture can't always label: the lit slices of the
+		     current step and the slice under the pointer, or what a box or a
+		     step drag will do on release. It used to be a strip of its own under
+		     the canvas; living in this row gives the wall that height back. -->
+		<p id="stageReadout" aria-live="off"></p>
+
+	</div>
 </div>
+
+<!-- Pixelmap: which map to draw, and where the PNGs go. Replaces the step
+     bar in this mode (one CSS class on body swaps them). -->
+<div id="mapBar" role="group" aria-label="Map and export">
+	<!-- Input draws into the composition (InputRect); Output draws into each
+	     physical screen (OutputRect), which can be a different resolution. -->
+	<label class="field-label" for="viewSelect">Map</label>
+	<select id="viewSelect" title="Input = composition map, Output = physical screen map">
+		<option value="input" data-short="Input">Input · composition</option>
+		<option value="output" data-short="Output">Output · screens</option>
+	</select>
+
+	<!-- Only appears when the Output really is more than one screen. -->
+	<span id="screenSelectWrap">
+		<label class="field-label" for="screenSelect">Screen</label>
+		<select id="screenSelect"></select>
+	</span>
+
+	<span class="bar-spacer"></span>
+	<span class="field-label">Saves to</span>
+	<span id="exportInfo"></span>
+	<button id="setFolderBtn" title="Where the exported PNGs go"><svg class="icon"><use href="#i-folder"/></svg>Change folder…</button>
+	<button id="savePixelmapBtn" class="primary" title="Export PNG — one per screen in Output view"><svg class="icon"><use href="#i-export"/></svg>Export PNG</button>
+</div>
+
+<!-- The status line, Arena's bottom line: what Resolume plays (and, in Hold,
+     that your edits are held back from it) and whether the last save landed.
+     Quiet on purpose -- anything that needs action is a chip in the toolbar. -->
+<footer id="statusLine" aria-label="Status">
+	<span id="playsInfo" aria-live="polite"></span>
+	<span id="saveState" aria-live="off"></span>
+</footer>
 
 <!-- pixelmap.js and inspector.js define the schema and the renderer; app.js
      wires them to the canvas and the toolbar. Load order only matters for
      top-level `const`s (POSITIONS, PIXELMAP_SCHEMA, …) — every function is
-     hoisted, so the cross-references between the three files resolve at call
-     time regardless. -->
+     hoisted, so the cross-references between the files resolve at call time
+     regardless. factory.js, envelopes.js, directions.js, monitor.js and
+     import.js must come BEFORE app.js: its
+     init() checks they loaded (missingDependency), and they touch app.js's
+     names only inside handlers, never while loading. -->
+<script src="/dialog.js"></script>
 <script src="/pixelmap.js"></script>
 <script src="/inspector.js"></script>
+<script src="/factory.js"></script>
+<script src="/envelopes.js"></script>
+<script src="/directions.js"></script>
+<script src="/monitor.js"></script>
+<script src="/import.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

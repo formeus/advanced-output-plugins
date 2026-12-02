@@ -1,12 +1,82 @@
+/* ---------------------------------------------------------------------------
+   Chaser Sequence Editor -- in Resolume Arena's own design language
+
+   The editor sits next to Arena during a show, so it is drawn the way Arena
+   draws itself (the evidence is Arena's own web remote stylesheet,
+   rest/example/static/css/main.*.css, and screenshots of Arena 7): a black
+   window, #1a1a1a panels separated by black rather than by lines, dense
+   12-13 px Noto Sans, dark teal-green group header bars, #3a3a3a buttons, and
+   one bright colour that means "on".
+
+     mint      #80ffd2. ON / selected / current: a lit slice, the current step,
+               the current mode, a segment that is chosen, a toggle that is on,
+               the current row. Arena's connected clip and selected column.
+     teal      #2a5345 / #4d8c75. Structure only: group header bars, the
+               selected panel tab, group labels, the share-lit bars in the
+               step cells. Never a state.
+     amber     Hold, and "not yet / out of date" (Source changed, a plugin
+               playing other geometry). Nothing else.
+     red       Failure and destruction: Not saved, Hold is NOT working,
+               Delete / Clear / Overwrite. Nothing else.
+     white     Selection ON THE CANVAS (lasso, boxes, Directions, Factory
+               borders), because mint there already means lit.
+
+   Full reasoning: Chaser/CLAUDE.md -> "Editor design system" and
+   SequenceEditor/DESIGN.md.
+   --------------------------------------------------------------------------- */
+
 :root {
-	--bg: #12161c;
-	--panel: #1b212a;
-	--border: #2a323d;
-	--text: #d7dde5;
-	--muted: #7c8998;
-	--slice-on: #e08a2a;
-	--slice-off: #26405e;
-	--accent: #3aa0ff;
+	--ground: #000000;
+	--panel: #1a1a1a;
+	--row: #1d1d1d;
+	--row-hover: #242424;
+	--tab: #2a2a2a;
+	--control: #3a3a3a;
+	--control-hover: #50504f;
+	--field: #080808;
+	--field-border-focus: #3a3a39;
+	--menu: #0f0f0f;
+	--modal: #202020;
+	--modal-edge: rgba(100, 100, 100, 0.5);
+	--scrim: rgba(0, 0, 0, 0.5);
+	--line: #000000;
+	--line-dash: #666666;
+
+	--header: #2a5345;
+	--header-hi: #4d8c75;
+	--header-ink-2: #c8d6d0;
+	--tab-on: #3a6b5a;
+	--label: #58a086;
+
+	--mint: #80ffd2;
+	--mint-2: #a1fcd5;
+	--on-mint: #1b1b1b;
+	--on-mint-track: rgba(0, 0, 0, 0.2);
+	--on-mint-hover: rgba(0, 0, 0, 0.12);
+
+	--ink: #f0f0f0;
+	--ink-2: #b3b3b3;
+	--ink-3: #939393;
+	--ink-off: #5f5f5f;
+
+	--select: #ffffff;
+	--select-wash: rgba(255, 255, 255, 0.1);
+	--danger: #ff5c6c;
+	--danger-solid: #c42536;
+	--hold: #ffbf3c;
+	--on-hold: #1b1b1b;
+
+	--font: "Noto Sans", system-ui, -apple-system, sans-serif;
+
+	--radius: 2px;
+	--radius-tab: 5px;
+	--radius-modal: 12px;
+	--ctl-h: 24px;
+	--bar-h: 34px;
+	--side-w: 264px;
+	--rail-w: 64px;
+	--shadow-menu: 2px 2px 2px #000000;
+	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 * {
@@ -19,417 +89,1651 @@ html, body {
 }
 
 body {
-	background: var(--bg);
-	color: var(--text);
-	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+	background: var(--ground);
+	color: var(--ink);
+	font: 13px/1.35 var(--font);
 	display: flex;
 	flex-direction: column;
+	gap: 2px;
+	overflow: hidden;
+	caret-color: var(--mint);
+	-webkit-font-smoothing: antialiased;
+	cursor: default;
+}
+
+::selection {
+	background: var(--tab-on);
+	color: var(--ink);
+}
+
+::placeholder {
+	color: var(--ink-3);
+	opacity: 1;
+}
+
+::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+}
+
+::-webkit-scrollbar-track {
+	background: var(--panel);
+}
+
+::-webkit-scrollbar-thumb {
+	background: var(--control);
+	border-radius: var(--radius);
+}
+
+::-webkit-scrollbar-thumb:hover {
+	background: var(--control-hover);
+}
+
+::-webkit-scrollbar-corner {
+	background: var(--panel);
+}
+
+* {
+	scrollbar-color: var(--control) var(--panel);
+	scrollbar-width: thin;
+}
+
+.sprite {
+	position: absolute;
+	width: 0;
+	height: 0;
 	overflow: hidden;
 }
 
-#toolbar {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 8px 12px;
-	background: var(--panel);
-	border-bottom: 1px solid var(--border);
-	flex-shrink: 0;
-}
-
-#toolbar select,
-#toolbar button,
-#stepBar button {
-	background: var(--bg);
-	color: var(--text);
-	border: 1px solid var(--border);
-	border-radius: 4px;
-	padding: 5px 10px;
-	font-size: 13px;
-	cursor: pointer;
-}
-
-#toolbar select:hover,
-#toolbar button:hover,
-#stepBar button:hover {
-	border-color: var(--accent);
-}
-
-.toolbar-label {
-	font-size: 11px;
-	letter-spacing: 0.06em;
-	text-transform: uppercase;
-	color: var(--muted);
-}
-
-.toolbar-sep {
+.sr-only {
+	position: absolute;
 	width: 1px;
-	align-self: stretch;
-	background: var(--border);
-	margin: 0 4px;
-}
-
-#captureInfo {
-	font-size: 12px;
-	color: var(--muted);
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
 	white-space: nowrap;
 }
 
-#captureInfo.flash {
-	color: var(--accent);
+.icon {
+	width: 14px;
+	height: 14px;
+	flex-shrink: 0;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.75;
+	stroke-linecap: round;
+	stroke-linejoin: round;
 }
 
-/* Lights up when Resolume has rewritten its Advanced Output since this
-   project last captured it. It only nudges -- it can't tell a new slice
-   from an unrelated tweak, so it never refreshes on its own. */
-.dot {
+/* ---------------------------------------------------------------------------
+   Controls. One button, one select, one field, one toggle -- every bar uses
+   these. Arena's: #3a3a3a buttons that go #50504f on hover and flash mint
+   while pressed; fields sunk to near-black.
+   --------------------------------------------------------------------------- */
+
+button,
+select,
+input,
+summary {
+	font: inherit;
+	color: inherit;
+}
+
+button,
+select,
+.icon-btn,
+.text-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: var(--ctl-h);
+	padding: 0 8px;
+	background: var(--control);
+	color: var(--ink);
+	border: 1px solid transparent;
+	border-radius: var(--radius);
+	font-size: 12px;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color 100ms var(--ease-out), color 100ms var(--ease-out);
+}
+
+button:hover,
+summary.icon-btn:hover,
+summary.text-btn:hover {
+	background: var(--control-hover);
+}
+
+button:active:not(:disabled) {
+	background: var(--mint-2);
+	color: var(--on-mint);
+}
+
+button:disabled,
+button:disabled:hover {
+	color: var(--ink-off);
+	background: var(--tab);
+	cursor: default;
+}
+
+select {
+	appearance: none;
+	-webkit-appearance: none;
+	padding: 0 22px 0 6px;
+	background: var(--field) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 9h12l-6 7z' fill='%23b3b3b3'/%3E%3C/svg%3E") no-repeat right 5px center / 11px;
+	text-overflow: ellipsis;
+	overflow: hidden;
+}
+
+select:hover {
+	background-color: var(--field);
+	border-color: var(--field-border-focus);
+}
+
+select:disabled {
+	color: var(--ink-off);
+	cursor: default;
+}
+
+.icon-btn {
+	width: var(--ctl-h);
+	padding: 0;
+	justify-content: center;
+}
+
+.text-btn {
+	padding: 0 6px;
+	background: transparent;
+	color: var(--ink-2);
+}
+
+.text-btn:hover {
+	color: var(--ink);
+}
+
+/* Destructive: a red outline and red words at rest, red fill under the
+   pointer. Red means failure or destruction and nothing else. */
+button.danger {
+	background: transparent;
+	border-color: var(--danger);
+	color: var(--danger);
+}
+
+button.danger:hover {
+	background: var(--danger-solid);
+	border-color: var(--danger-solid);
+	color: var(--ink);
+}
+
+/* The one action of a bar (Export PNG): a plain button with its pictogram
+   in mint and its word in bold. Not a mint fill -- next to the Map segments a
+   mint button read as one more selected choice. */
+button.primary {
+	font-weight: 600;
+}
+
+button.primary .icon {
+	color: var(--mint);
+}
+
+input[type="number"],
+input[type="text"] {
+	height: var(--ctl-h);
+	padding: 0 6px;
+	background: var(--field);
+	color: var(--ink);
+	border: 1px solid transparent;
+	border-radius: var(--radius);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+input[type="number"]:hover,
+input[type="text"]:hover {
+	border-color: var(--field-border-focus);
+}
+
+input[type="number"]:disabled {
+	color: var(--ink-off);
+}
+
+/* WKWebView (the app) draws no spinners on number fields; Chrome does, and
+   they ate the digits of the narrow BPM / envelope fields. Arrow keys still
+   step the value in both. */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+	-webkit-appearance: none;
+	margin: 0;
+}
+
+/* Toggles are Arena's small square buttons (the B / P. on an effect header):
+   dark when off, mint with a dark tick when on, a dash when mixed. */
+input[type="checkbox"] {
+	appearance: none;
+	-webkit-appearance: none;
+	flex-shrink: 0;
+	width: 16px;
+	height: 16px;
+	margin: 0;
+	background: var(--control) center / 12px no-repeat;
+	border-radius: var(--radius);
+	cursor: pointer;
+	transition: background-color 100ms var(--ease-out);
+}
+
+input[type="checkbox"]:hover {
+	background-color: var(--control-hover);
+}
+
+input[type="checkbox"]:checked {
+	background-color: var(--mint);
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231b1b1b' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+}
+
+input[type="checkbox"]:checked:hover {
+	background-color: var(--mint-2);
+}
+
+input[type="checkbox"]:indeterminate {
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f0f0f0' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M6 12h12'/%3E%3C/svg%3E");
+}
+
+input[type="checkbox"]:disabled {
+	background-color: var(--tab);
+	cursor: default;
+}
+
+/* One focus ring everywhere: mint, offset, so it reads on black, on the
+   panels and on a control. On something already mint it turns to ink. */
+:focus {
+	outline: none;
+}
+
+:focus-visible {
+	outline: 2px solid var(--mint);
+	outline-offset: 1px;
+}
+
+.current:focus-visible,
+[aria-pressed="true"]:focus-visible,
+button.primary:focus-visible,
+.has-pending:focus-visible,
+input[type="checkbox"]:checked:focus-visible {
+	outline-color: var(--ink);
+}
+
+input[type="number"]:focus-visible,
+input[type="text"]:focus-visible,
+select:focus-visible {
+	border-color: var(--field-border-focus);
+	outline-offset: 0;
+}
+
+.field-label,
+.row-label {
+	font-size: 12px;
+	color: var(--ink-2);
+	white-space: nowrap;
+}
+
+kbd {
 	display: inline-block;
-	width: 7px;
-	height: 7px;
-	border-radius: 50%;
-	margin-right: 6px;
-	background: var(--border);
-	vertical-align: middle;
+	min-width: 18px;
+	padding: 0 4px;
+	background: var(--tab);
+	border-radius: var(--radius);
+	font: 600 11px/17px var(--font);
+	color: var(--ink);
+	text-align: center;
+}
+
+/* Segmented: an option parameter drawn as Arena draws one while it fits --
+   equal-width segments on the row ground, black between them, the chosen one
+   mint. Used by the inspector, the preview's steps per beat, the Map choice
+   and the Directions target. */
+.segmented,
+.tabs.dir-target {
+	display: flex;
+	min-width: 0;
+	background: var(--line);
+	gap: 1px;
+	border: 1px solid var(--line);
+}
+
+.segmented .seg,
+.tabs.dir-target .mode-btn {
+	flex: 1 1 0;
+	min-width: 0;
+	justify-content: center;
+	height: 22px;
+	padding: 0 6px;
+	background: var(--row);
+	border: 0;
+	border-radius: 0;
+	color: var(--ink);
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.segmented .seg:hover,
+.tabs.dir-target .mode-btn:hover {
+	background: var(--row-hover);
+}
+
+.segmented .seg.current,
+.segmented .seg.current:hover,
+.tabs.dir-target .mode-btn.current,
+.tabs.dir-target .mode-btn.current:hover {
+	background: var(--mint);
+	color: var(--on-mint);
+	cursor: default;
+}
+
+.segmented-source {
+	display: none !important;
+}
+
+/* Chips: a state in words, stamped into the toolbar. */
+.chip {
+	display: inline-block;
+	flex-shrink: 1;
+	min-width: 0;
+	height: 20px;
+	line-height: 20px;
+	padding: 0 8px;
+	border-radius: var(--radius);
+	font-size: 11px;
+	font-weight: 700;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.chip-hold {
+	flex-shrink: 0;
+	background: var(--hold);
+	color: var(--on-hold);
+}
+
+/* Red chips shrink last-but-one and never below their first words. */
+.chip-danger {
+	min-width: 110px;
+	background: var(--danger-solid);
+	color: var(--ink);
+	font-size: 12px;
+	max-width: 300px;
+}
+
+/* ---------------------------------------------------------------------------
+   Toolbar: one dense strip, groups separated by black like Arena's tempo
+   strip. No band: in Live (the normal case) it carries no state at all.
+   --------------------------------------------------------------------------- */
+
+#workBar {
+	display: flex;
+	align-items: stretch;
+	height: var(--bar-h);
+	background: var(--panel);
+	flex-shrink: 0;
+	min-width: 0;
+}
+
+.bar-group {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+#workBar > .bar-group {
+	min-width: auto;
+	padding: 0 8px;
+	border-right: 2px solid var(--line);
+}
+
+#workBar > .bar-group:last-child {
+	border-right: 0;
+}
+
+#projectGroup {
+	padding-left: 10px !important;
+	flex-shrink: 1;
+}
+
+#projectSelect {
+	width: 190px;
+	min-width: 110px;
+	flex-shrink: 1;
+	font-weight: 600;
+}
+
+#sourceSelect {
+	width: 170px;
+	min-width: 96px;
+	flex-shrink: 1;
+}
+
+/* The group that gives way first when the strip is full (capture time, then
+   the source select), so the state chips never lose their words. */
+#workBar > #sourceGroup {
+	flex: 1 4 auto;
+	min-width: 0;
+	overflow: hidden;
+}
+
+/* Refresh never gives way. Source changed does, last, with an ellipsis
+   (only when two failure chips crowd the strip at the 900 px minimum). */
+#refreshBtn {
+	flex-shrink: 0;
+}
+
+#refreshDot.stale {
+	display: inline-block;
+	flex-shrink: 1;
+	min-width: 60px;
+	line-height: 18px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+#captureInfo {
+	font-size: 11px;
+	color: var(--ink-3);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	min-width: 0;
+	transition: color 300ms var(--ease-out);
+}
+
+#captureInfo.flash {
+	color: var(--ink);
+}
+
+/* The capture time is the least-read word in the strip: it goes whenever the
+   state group needs the room, rather than showing a fragment. */
+body.hold-mode #captureInfo,
+#workBar:has(.chip.error) #captureInfo {
+	display: none;
+}
+
+/* In Live with every save landing, the state group holds nothing and goes.
+   It may shrink below its words (its chips truncate, each keeping at least
+   its first words and the full sentence in its tooltip). */
+#workBar > #stateGroup {
+	flex-shrink: 1;
+	min-width: 0;
+	overflow: hidden;
+}
+
+/* A Hold that does not hold has nothing held and nothing to publish (an old
+   server writes every edit): the red chip takes the amber chip's place. */
+#stateGroup:has(#pendingInfo.error) #holdChip,
+#stateGroup:has(#pendingInfo.error) #publishBtn {
+	display: none;
+}
+
+body:not(.hold-mode) #stateGroup:not(:has(.error)) {
+	display: none;
+}
+
+body:not(.hold-mode) #holdChip,
+body:not(.hold-mode) #publishBtn {
+	display: none;
+}
+
+#pendingInfo:not(.error),
+#savedIndicator:not(.error) {
+	display: none;
+}
+
+/* Something is held back: Publish turns mint, the "on" colour -- it is the
+   one thing to do. Disabled (nothing to publish) it is a plain dark button. */
+#publishBtn {
+	font-weight: 600;
+	flex-shrink: 0;
+}
+
+#publishBtn.has-pending {
+	background: var(--mint);
+	color: var(--on-mint);
+}
+
+#publishBtn.has-pending:hover {
+	background: var(--mint-2);
+}
+
+/* "Source changed", and the Monitor's mismatch mark: amber, "not yet". */
+.dot {
+	display: none;
 }
 
 .dot.stale {
-	background: var(--slice-on);
-	box-shadow: 0 0 6px var(--slice-on);
+	display: inline-flex;
+	align-items: center;
+	flex-shrink: 0;
+	height: 20px;
+	padding: 0 7px;
+	border: 1px solid var(--hold);
+	border-radius: var(--radius);
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--hold);
+	white-space: nowrap;
 }
 
-#savedIndicator {
-	margin-left: auto;
+#monitorWarn.stale {
+	height: 16px;
+	padding: 0 5px;
+}
+
+/* ---------------------------------------------------------------------------
+   Menus (<details>): Arena's context menu -- #0f0f0f, a hard little shadow,
+   28 px rows, #3a3a3a under the pointer, ticks and arrows on the right.
+   --------------------------------------------------------------------------- */
+
+.menu {
+	position: relative;
+	display: flex;
+}
+
+.menu > summary {
+	list-style: none;
+}
+
+.menu > summary::-webkit-details-marker {
+	display: none;
+}
+
+.menu[open] > summary {
+	background: var(--control-hover);
+	color: var(--ink);
+}
+
+.menu-panel {
+	position: absolute;
+	top: calc(100% + 5px);
+	left: 0;
+	z-index: 50;
+	display: flex;
+	flex-direction: column;
+	min-width: 250px;
+	padding: 0 0 4px;
+	background: var(--menu);
+	box-shadow: var(--shadow-menu);
+	cursor: default;
+}
+
+.menu-panel.menu-right {
+	left: auto;
+	right: 0;
+}
+
+.menu-up .menu-panel {
+	top: auto;
+	bottom: calc(100% + 6px);
+	left: auto;
+	right: 0;
+}
+
+.menu-up.menu-up-left .menu-panel {
+	left: 0;
+	right: auto;
+}
+
+.menu-panel > button,
+.menu-panel .menu-row {
+	justify-content: flex-start;
+	width: 100%;
+	height: 28px;
+	padding: 0 12px;
+	gap: 8px;
+	background: transparent;
+	border: 0;
+	border-radius: 0;
 	font-size: 12px;
-	color: var(--muted);
-	opacity: 0;
-	transition: opacity 0.3s ease;
+	color: var(--ink);
 }
 
-#savedIndicator.show {
-	opacity: 1;
+.menu-panel > button:hover {
+	background: var(--control);
 }
+
+.menu-panel > button.danger {
+	color: var(--danger);
+}
+
+.menu-panel > button.danger:hover {
+	background: var(--danger-solid);
+	color: var(--ink);
+}
+
+/* A setting in a menu: the words on the left, the toggle at the right edge
+   where Arena puts its tick. */
+.menu-check {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 28px;
+	padding: 4px 12px;
+	font-size: 12px;
+	color: var(--ink);
+	cursor: pointer;
+}
+
+.menu-check:hover {
+	background: var(--control);
+}
+
+.menu-check > input {
+	margin-left: auto;
+}
+
+#exposeLabel {
+	border-top: 1px solid var(--tab);
+	margin-top: 4px;
+}
+
+#exposeInfo {
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	color: var(--ink-3);
+}
+
+/* Arena's group labels: uppercase, in teal. */
+.menu-group {
+	margin: 0;
+	padding: 9px 12px 4px;
+	font-size: 11px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: var(--label);
+}
+
+/* A sentence to read, so body-ish 12 px, not the 11 px meta size. */
+.menu-help {
+	margin: 0;
+	padding: 2px 12px 10px;
+	max-width: 300px;
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--ink-2);
+}
+
+.settings-panel {
+	width: 300px;
+}
+
+.keys-panel {
+	width: 330px;
+	padding: 0 12px 10px;
+	/* On a short window it scrolls rather than running off the bottom. */
+	max-height: calc(100vh - 60px);
+	overflow-y: auto;
+	flex-wrap: nowrap;
+}
+
+.keys-panel > * {
+	flex-shrink: 0;
+}
+
+.keys-panel .menu-group {
+	padding-left: 0;
+	padding-right: 0;
+}
+
+.keys-panel dl {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	gap: 5px 12px;
+	margin: 2px 0 0;
+	align-items: center;
+}
+
+.keys-panel dt {
+	white-space: nowrap;
+	font-size: 12px;
+}
+
+.keys-panel dd {
+	margin: 0;
+	font-size: 12px;
+	color: var(--ink-2);
+}
+
+.keys-panel p:not(.menu-group) {
+	margin: 4px 0 0;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--ink-2);
+}
+
+/* ---------------------------------------------------------------------------
+   Main: mode rail, canvas, right panel -- panels on black, 2 px apart.
+   --------------------------------------------------------------------------- */
 
 #main {
 	flex: 1;
 	display: flex;
+	gap: 2px;
 	min-height: 0;
+}
+
+#stage {
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	background: var(--ground);
 }
 
 #stageCanvas {
 	flex: 1;
 	min-width: 0;
+	min-height: 0;
 	display: block;
-	background: #0a0d11;
+	background: var(--ground);
 	cursor: pointer;
 }
 
-#sidebar {
-	width: 220px;
-	flex-shrink: 0;
+/* View controls in the canvas's bottom-right corner: zoom and slice names.
+   The one piece of chrome on the wall, by request; it says how the wall is
+   LOOKED AT, never what it is. */
+#canvasTools {
+	position: absolute;
+	right: 10px;
+	bottom: 10px;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	padding: 2px;
 	background: var(--panel);
-	border-left: 1px solid var(--border);
+	border-radius: var(--radius);
+	z-index: 2;
+}
+
+#canvasTools select {
+	margin-right: 4px;
+}
+
+#zoomFitBtn {
+	padding: 0 8px;
+}
+
+#zoomReadout {
+	min-width: 42px;
+	text-align: center;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	color: var(--ink-2);
+}
+
+body.pixelmap-mode #labelModeWrap {
+	display: none;
+}
+
+/* The right-hand panels share one shape. */
+#sidebar,
+.side-panel {
+	width: var(--side-w);
+	flex-shrink: 0;
+	min-height: 0;
+	overflow-x: hidden;
+	background: var(--panel);
+	flex-direction: column;
+}
+
+#sidebar {
+	display: flex;
+}
+
+.side-panel {
+	display: none;
+	overflow-y: auto;
+}
+
+.side-section {
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
 }
 
-.sidebar-head {
-	display: flex;
-	justify-content: space-between;
-	align-items: baseline;
-	padding: 8px 10px;
-	font-size: 12px;
-	letter-spacing: 0.04em;
-	text-transform: uppercase;
-	color: var(--muted);
-	border-bottom: 1px solid var(--border);
+#sequenceSection {
+	flex-shrink: 0;
+	max-height: 46%;
 }
 
-.sidebar-actions {
-	display: flex;
-	gap: 6px;
-	padding: 8px 10px;
-	border-bottom: 1px solid var(--border);
-}
-
-.sidebar-actions button {
+#sliceSection {
 	flex: 1;
-	background: var(--bg);
-	color: var(--text);
-	border: 1px solid var(--border);
-	border-radius: 4px;
-	padding: 4px 6px;
-	font-size: 12px;
-	cursor: pointer;
+	border-top: 2px solid var(--line);
 }
 
-.sidebar-actions button:hover {
-	border-color: var(--accent);
-}
-
-#sliceList {
-	list-style: none;
-	margin: 0;
-	padding: 4px 0;
-	overflow-y: auto;
-	flex: 1;
-}
-
-#sliceList li {
+/* Group header bars, as Arena draws an effect's header: dark teal, the name
+   on the left, small square buttons at the right end. */
+.side-head {
 	display: flex;
 	align-items: center;
-	gap: 8px;
-	padding: 5px 10px;
-	font-size: 13px;
-	cursor: pointer;
-	user-select: none;
-}
-
-#sliceList li:hover {
-	background: rgba(255, 255, 255, 0.05);
-}
-
-#sliceList li.hidden-slice {
-	color: var(--muted);
-}
-
-#sliceList li.hidden-slice .slice-name {
-	text-decoration: line-through;
-}
-
-.eye {
-	width: 16px;
+	gap: 2px;
 	flex-shrink: 0;
-	text-align: center;
-	opacity: 0.9;
+	min-height: 24px;
+	padding: 0 3px 0 8px;
+	background: var(--header);
+	color: var(--ink);
 }
 
-#sliceList li.hidden-slice .eye {
-	opacity: 0.35;
+.side-head h2 {
+	flex: 1 0 auto;
+	margin: 0;
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 24px;
 }
 
-.slice-name {
-	overflow: hidden;
-	text-overflow: ellipsis;
+.side-head .count {
+	color: var(--header-ink-2);
+}
+
+.side-head .text-btn,
+.side-head .icon-btn {
+	height: 20px;
+	padding: 0 5px;
+	background: transparent;
+	color: var(--ink);
+	font-size: 11px;
+	font-weight: 600;
+}
+
+.side-head .icon-btn {
+	width: 20px;
+	padding: 0;
+}
+
+/* Hover lifts the bar a step, but to the darker teal: white on Arena's own
+   #4d8c75 is 3.5:1, under the floor for 12 px words. */
+.side-head .text-btn:hover,
+.side-head .icon-btn:hover,
+.side-head .menu[open] > summary {
+	background: var(--tab-on);
+}
+
+.side-head .icon {
+	width: 12px;
+	height: 12px;
+}
+
+.count {
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	color: var(--ink-3);
+	padding-right: 4px;
 	white-space: nowrap;
 }
 
-#stepBar {
+.count .unit {
+	font-weight: 400;
+}
+
+.side-actions {
 	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 10px 12px;
-	background: var(--panel);
-	border-top: 1px solid var(--border);
-	overflow-x: auto;
-	flex-shrink: 0;
+	gap: 2px;
+	padding: 4px 6px;
 }
 
-#stepButtons {
-	display: flex;
-	gap: 4px;
+.side-actions .text-btn {
+	height: 20px;
+	font-size: 11px;
+	background: var(--control);
+	color: var(--ink);
 }
 
-.step-btn {
-	width: 34px;
-	height: 34px;
-	border-radius: 4px;
-	border: 1px solid var(--border);
-	background: var(--bg);
-	color: var(--text);
-	font-size: 12px;
-	cursor: pointer;
-	flex-shrink: 0;
+.side-actions .text-btn:hover {
+	background: var(--control-hover);
 }
 
-.step-btn.current {
-	border-color: var(--accent);
-	box-shadow: 0 0 0 1px var(--accent);
-}
-
-/* Sequence list -- same row idiom as the slice list, so the two read as one
-   sidebar rather than two unrelated widgets. It gets a bounded height and
-   its own scrollbar: the slice list is the one that grows without limit on a
-   real wall, so it takes the leftover space. */
-#sequenceList {
+/* Lists: rows on the row ground, black between them, the current one mint
+   with dark letters -- Arena's selected column, used for every "current". */
+#sequenceList,
+#sliceList,
+#envelopeList,
+#dirSliceList {
 	list-style: none;
 	margin: 0;
-	padding: 4px 0;
+	padding: 0;
 	overflow-y: auto;
-	max-height: 34vh;
-	flex-shrink: 0;
+	min-height: 0;
+	background: var(--panel);
+}
+
+#sliceList {
+	flex: 1;
 }
 
 .sequence-row {
+	--row-bg: var(--row);
+	position: relative;
 	display: flex;
 	align-items: center;
-	gap: 8px;
-	padding: 5px 10px;
-	font-size: 13px;
+	gap: 5px;
+	min-height: 26px;
+	padding: 0 6px 0 4px;
+	background: var(--row-bg);
+	border-bottom: 1px solid var(--line);
 	cursor: pointer;
 	user-select: none;
 }
 
 .sequence-row:hover {
-	background: rgba(255, 255, 255, 0.05);
+	--row-bg: var(--row-hover);
 }
 
-.sequence-row.current {
-	background: rgba(58, 160, 255, 0.14);
-	box-shadow: inset 2px 0 0 var(--accent);
+.sequence-row.current,
+.sequence-row.current:hover {
+	--row-bg: var(--mint);
+	color: var(--on-mint);
+}
+
+.seq-marker-wrap {
+	display: flex;
+	flex-shrink: 0;
+}
+
+.sequence-row .seq-marker {
+	width: 11px;
+	height: 11px;
+	visibility: hidden;
+}
+
+.sequence-row.current .seq-marker {
+	visibility: visible;
 }
 
 .sequence-name {
 	flex: 1;
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	font-size: 12px;
+	color: var(--ink);
+}
+
+.sequence-row.current .sequence-name {
+	color: var(--on-mint);
+	font-weight: 600;
 }
 
 .step-count {
 	font-size: 11px;
-	color: var(--muted);
 	font-variant-numeric: tabular-nums;
+	color: var(--ink-3);
 	flex-shrink: 0;
 }
 
-.row-del {
-	background: none;
-	border: none;
-	color: var(--muted);
-	font-size: 12px;
-	line-height: 1;
-	padding: 2px 4px;
-	cursor: pointer;
+.step-count .unit {
+	color: var(--ink-3);
+}
+
+.sequence-row.current .step-count,
+.sequence-row.current .step-count .unit,
+.sequence-row.current .stamp {
+	color: var(--on-mint);
+	border-color: var(--on-mint);
+}
+
+/* Row actions: folded away until the row is hovered or tabbed into, laid
+   OVER the right end of the row (over the count) so the name keeps its width.
+   Zero width rather than display:none keeps the buttons in the tab order. */
+.row-actions {
+	position: absolute;
+	top: 50%;
+	right: 2px;
+	transform: translateY(-50%);
+	display: flex;
+	gap: 1px;
+	justify-content: flex-end;
+	max-width: 0;
+	overflow: hidden;
 	opacity: 0;
-	flex-shrink: 0;
 }
 
-.sequence-row:hover .row-del {
+.sequence-row:hover .row-actions,
+.sequence-row:focus-within .row-actions {
+	max-width: 120px;
 	opacity: 1;
+	padding-left: 12px;
+	background: linear-gradient(to right, transparent, var(--row-bg) 12px);
 }
 
-.row-del:hover {
-	color: #ffb9a3;
+.row-actions button {
+	width: 22px;
+	height: 20px;
+	padding: 0;
+	justify-content: center;
+	background: transparent;
+	color: var(--ink-2);
 }
 
-.head-btn {
-	background: var(--bg);
-	color: var(--text);
-	border: 1px solid var(--border);
-	border-radius: 4px;
-	padding: 1px 8px;
-	font-size: 13px;
-	line-height: 1.4;
-	cursor: pointer;
+.row-actions button:hover {
+	background: var(--control-hover);
+	color: var(--ink);
 }
 
-.head-btn:hover {
-	border-color: var(--accent);
+.row-actions button.row-del:hover {
+	background: var(--danger-solid);
+	color: var(--ink);
+}
+
+.sequence-row.current .row-actions button {
+	color: var(--on-mint);
+}
+
+.sequence-row.current .row-actions button:hover {
+	background: var(--on-mint-hover);
+}
+
+.sequence-row.current .row-actions button.row-del:hover {
+	background: var(--danger-solid);
+	color: var(--ink);
+}
+
+.row-actions button:disabled,
+.row-actions button:disabled:hover {
+	opacity: 0.35;
+	background: transparent;
+}
+
+.row-actions .icon {
+	width: 13px;
+	height: 13px;
 }
 
 .empty-row {
 	padding: 8px 10px;
 	font-size: 12px;
-	color: var(--muted);
-	font-style: italic;
+	color: var(--ink-3);
+	background: var(--row);
 }
 
-/* Explains where L-R / PINGPONG / … went: they're maintained automatically
-   and only ever appear in Resolume's own Sequence dropdown. */
-.sidebar-note {
-	padding: 2px 10px 10px;
-	font-size: 11px;
-	line-height: 1.45;
-	color: var(--muted);
-	border-bottom: 1px solid var(--border);
-}
-
-/* Fill / ping-pong / clear sit apart from the numbered steps. */
-#fillBtn,
-#fillPingPongBtn,
-#clearStepsBtn {
-	min-width: 30px;
-	font-size: 14px;
-	line-height: 1;
-}
-
-#clearStepsBtn:hover {
-	border-color: #b4553a;
-	color: #ffb9a3;
-}
-
-/* ---------------------------------------------------------------------------
-   Pixelmap mode
-
-   One window, two modes. `body.pixelmap-mode` is the single switch: it swaps
-   the sidebar for the inspector, hides the step bar, and reveals the
-   pixelmap-only toolbar controls. Doing it in CSS rather than by rebuilding
-   the DOM keeps both modes' scroll positions and selections intact across a
-   switch.
-   --------------------------------------------------------------------------- */
-
-#modeBar {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 6px 12px;
-	background: var(--panel);
-	border-bottom: 1px solid var(--border);
+.hint {
 	flex-shrink: 0;
+	padding: 6px 10px 8px;
 }
 
-#modeBar select,
-#modeBar button {
-	background: var(--bg);
-	color: var(--text);
-	border: 1px solid var(--border);
-	border-radius: 4px;
-	padding: 5px 10px;
-	font-size: 13px;
+.hint summary {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	list-style: none;
+	font-size: 11px;
+	color: var(--ink-3);
 	cursor: pointer;
 }
 
-#modeBar select:hover,
-#modeBar button:hover {
-	border-color: var(--accent);
-}
-
-.mode-btn.current {
-	background: var(--accent);
-	border-color: var(--accent);
-	color: #06121f;
-	font-weight: 600;
-}
-
-#screenSelectWrap {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-}
-
-#exportInfo {
-	font-size: 12px;
-	color: var(--muted);
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	max-width: 320px;
-	direction: rtl;/* keep the tail of a long path visible, not its start */
-	text-align: left;
-}
-
-.pixelmap-only {
+.hint summary::-webkit-details-marker {
 	display: none;
 }
 
-body.pixelmap-mode .pixelmap-only {
-	display: flex;
+.hint summary:hover,
+.hint[open] summary {
+	color: var(--ink-2);
 }
 
-body.pixelmap-mode span.pixelmap-only.toolbar-label,
-body.pixelmap-mode span#exportInfo {
-	display: inline-block;
+.hint .icon {
+	width: 12px;
+	height: 12px;
+}
+
+.hint p {
+	margin: 5px 0 0;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--ink-2);
+	max-width: 60ch;
+}
+
+/* Slice list. The row is NOT the control -- only the eye is: hiding is live
+   on the wall, and a whole-row hit area hid slices by accident. */
+#sliceList li {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-height: 24px;
+	padding: 0 6px 0 2px;
+	background: var(--row);
+	border-bottom: 1px solid var(--line);
+	font-size: 12px;
+	user-select: none;
+}
+
+#sliceList li:hover {
+	background: var(--row-hover);
+}
+
+.eye {
+	width: 24px;
+	height: 20px;
+	padding: 0;
+	justify-content: center;
+	flex-shrink: 0;
+	background: transparent;
+	color: var(--ink-2);
+}
+
+.eye:hover {
+	color: var(--ink);
+	background: var(--control-hover);
+}
+
+.slice-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+#sliceList li.hidden-slice .slice-name {
+	color: var(--ink-3);
+	text-decoration: line-through;
+	text-decoration-color: var(--ink-off);
+}
+
+#sliceList li.hidden-slice .eye {
+	color: var(--ink-3);
+}
+
+/* Stamped in words, not only greyed: hidden is a state of the wall. */
+.stamp {
+	flex-shrink: 0;
+	padding: 0 5px;
+	border: 1px solid var(--control-hover);
+	border-radius: var(--radius);
+	font-size: 11px;
+	line-height: 16px;
+	color: var(--ink-3);
+	white-space: nowrap;
+}
+
+.stamp.stamp-warn {
+	border-color: var(--hold);
+	color: var(--hold);
+	white-space: normal;
+}
+
+.stamp.stamp-danger {
+	border-color: var(--danger);
+	color: var(--danger);
+}
+
+/* ---------------------------------------------------------------------------
+   Step bar (Sequences, Factory)
+   --------------------------------------------------------------------------- */
+
+#stepBar {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	background: var(--panel);
+	flex-shrink: 0;
+}
+
+.step-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 0 10px;
+	min-width: 0;
+}
+
+#transportRow {
+	min-height: 52px;
+}
+
+#toolsRow {
+	min-height: 30px;
+	gap: 14px;
+	border-top: 1px solid var(--line);
+	background: var(--row);
+}
+
+/* Play is a transport button, like Arena's TAP / RESYNC; mint while playing. */
+.play-btn {
+	min-width: 76px;
+	height: 32px;
+	justify-content: center;
+	gap: 6px;
+	font-size: 12px;
+	font-weight: 600;
+	flex-shrink: 0;
+}
+
+.play-btn.playing {
+	background: var(--mint);
+	color: var(--on-mint);
+}
+
+.play-btn.playing:hover {
+	background: var(--mint-2);
+}
+
+/* The preview settings behind a popover; the summary keeps the tempo and the
+   envelope in view. */
+#previewMenu {
+	flex-shrink: 0;
+}
+
+.preview-summary {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 32px;
+	padding: 0 9px;
+	list-style: none;
+	background: var(--control);
+	border-radius: var(--radius);
+	font-size: 12px;
+	color: var(--ink-2);
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color 100ms var(--ease-out);
+}
+
+.preview-summary::-webkit-details-marker {
+	display: none;
+}
+
+.preview-summary:hover {
+	background: var(--control-hover);
+}
+
+.preview-summary b {
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--ink);
+}
+
+.preview-summary-text {
+	display: inline-flex;
+	align-items: center;
+	max-width: 220px;
+	overflow: hidden;
+}
+
+.preview-summary .ps-env {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	min-width: 0;
+}
+
+.preview-summary .ps-sep {
+	color: var(--ink-3);
+	white-space: pre;
+}
+
+.preview-panel {
+	width: 290px;
+	min-width: 0;
+	gap: 0;
+	padding: 0 0 6px;
+}
+
+.preview-panel .fx-row {
+	padding: 0 10px;
+}
+
+.preview-panel input,
+.preview-panel select {
+	width: 100%;
+	min-width: 0;
+}
+
+.preview-panel .fx-note {
+	margin: 6px 10px 0;
+	font-size: 11px;
+}
+
+#stepScroller {
+	align-self: stretch;
+	display: flex;
+	align-items: flex-end;
+	/* The far edge fades, so a sequence longer than the strip says so. */
+	-webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+	mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+	flex: 1;
+	min-width: 0;
+	overflow-x: auto;
+	overflow-y: hidden;
+	padding: 0 2px 6px;
+}
+
+#stepButtons {
+	display: flex;
+	gap: 3px;
+	padding: 10px 0 0 8px;
+}
+
+/* A step is a column header: its number, and a teal bar whose length is how
+   much of the visible wall it lights, so a sequence reads as a score at a
+   glance and an empty step is visibly empty before you read the number. */
+.step-btn {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	width: 38px;
+	height: 34px;
+	padding: 0;
+	flex-shrink: 0;
+	background: var(--tab);
+	border-radius: var(--radius-tab) var(--radius-tab) 0 0;
+	font-size: 12px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--ink);
+}
+
+.step-btn:hover {
+	background: var(--control-hover);
+}
+
+.step-btn .step-fill {
+	display: block;
+	width: 24px;
+	height: 3px;
+	background: var(--ground);
+	overflow: hidden;
+}
+
+.step-btn .step-fill > span {
+	display: block;
+	height: 100%;
+	background: var(--header-hi);
+}
+
+.step-btn.empty {
+	background: transparent;
+	border: 1px dashed var(--line-dash);
+	color: var(--ink-3);
+}
+
+.step-btn.empty:hover {
+	background: var(--row-hover);
+}
+
+.step-btn.empty .step-fill {
+	background: transparent;
+}
+
+/* The current step: mint, dark number, and a notch pointing down at it --
+   Arena's selected column. */
+.step-btn.current,
+.step-btn.current:hover {
+	background: var(--mint);
+	border: 0;
+	color: var(--on-mint);
+}
+
+.step-btn.current .step-fill {
+	background: var(--on-mint-track);
+}
+
+.step-btn.current .step-fill > span {
+	background: var(--on-mint);
+}
+
+.step-btn.current::before {
+	content: "";
+	position: absolute;
+	top: -8px;
+	left: 50%;
+	margin-left: -5px;
+	border: 5px solid transparent;
+	border-top-color: var(--mint);
+	border-bottom: 0;
+}
+
+/* The Monitor's playhead: the step an instance in Resolume is playing right
+   now. A bar under the cell in plain ink -- a position, not a state -- and
+   under the cell where the edit step's notch is above it. */
+.playhead-mark {
+	position: absolute;
+	left: 2px;
+	right: 2px;
+	bottom: -5px;
+	height: 3px;
+	background: var(--ink);
+	pointer-events: none;
+}
+
+/* Downbeats (steps 1, 5, 9 ...): a wider gap before each bar of four and a
+   tick above its first cell -- spacing and a mark, never only a colour. */
+.step-btn.downbeat:not(:first-child) {
+	margin-left: 6px;
+}
+
+.step-btn.downbeat::after {
+	content: "";
+	position: absolute;
+	top: -7px;
+	left: 0;
+	width: 2px;
+	height: 5px;
+	background: var(--ink-3);
+}
+
+#addStepBtn {
+	width: 34px;
+	height: 34px;
+	flex-shrink: 0;
+	align-self: flex-end;
+	margin-bottom: 6px;
+	background: transparent;
+	border: 1px dashed var(--line-dash);
+	color: var(--ink-2);
+}
+
+#addStepBtn:hover {
+	background: var(--row-hover);
+	color: var(--ink);
+}
+
+#stepCountLabel {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+	font-size: 12px;
+	color: var(--ink-2);
+	white-space: nowrap;
+}
+
+#stepCountInput {
+	width: 54px;
+	height: 32px;
+	text-align: center;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+/* Drag-to-copy. White, the selection colour: until release these are where
+   the copy WILL go, not anything lit. The source gets a dashed edge, targets
+   a solid one. */
+body.step-dragging,
+body.step-dragging * {
+	cursor: copy !important;
+}
+
+.step-btn.copy-source {
+	outline: 1.5px dashed var(--select);
+	outline-offset: 2px;
+}
+
+.step-btn.copy-target,
+.step-btn.copy-target:hover {
+	box-shadow: inset 0 0 0 2px var(--select);
+}
+
+#copyArcs {
+	position: absolute;
+	pointer-events: none;
+	overflow: hidden;
+	z-index: 3;
+}
+
+#copyArcs .copy-arc {
+	fill: none;
+	stroke: var(--select);
+	stroke-width: 1.5;
+	stroke-linecap: round;
+}
+
+#copyArcs .copy-arc-end {
+	fill: var(--select);
+}
+
+#stepOps,
+#fillOps {
+	display: flex;
+	align-items: center;
+	gap: 3px;
+	white-space: nowrap;
+}
+
+#stepOps .row-label,
+#fillOps .row-label {
+	margin-right: 4px;
+}
+
+#stepPosition {
+	min-width: 84px;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--ink);
+	font-variant-numeric: tabular-nums;
+}
+
+#stepPosition .sp-word {
+	font-weight: 400;
+	color: var(--ink-2);
+}
+
+#toolsRow button {
+	height: 22px;
+}
+
+#toolsRow .icon-btn {
+	width: 22px;
+}
+
+#autoAdvanceLabel {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	font-size: 12px;
+	color: var(--ink-2);
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+#autoAdvanceLabel:hover {
+	color: var(--ink);
+}
+
+/* The readout: names what the picture can't always label. It takes whatever
+   the tools leave and truncates rather than wrapping the row. */
+#stageReadout {
+	flex: 1 1 0;
+	min-width: 0;
+	margin: 0;
+	padding-left: 12px;
+	border-left: 1px solid var(--line);
+	font-size: 12px;
+	line-height: 22px;
+	color: var(--ink-2);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	pointer-events: none;
+}
+
+#stageReadout:empty {
+	visibility: hidden;
+}
+
+#stageReadout b {
+	font-weight: 600;
+	color: var(--ink);
+}
+
+/* ---------------------------------------------------------------------------
+   Status line: Arena's bottom line. Small grey words on black.
+   --------------------------------------------------------------------------- */
+
+#statusLine {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	height: 22px;
+	padding: 0 10px;
+	margin-top: -2px;
+	background: var(--ground);
+	font-size: 12px;
+	color: var(--ink-2);
+	flex-shrink: 0;
+	min-width: 0;
+}
+
+#playsInfo {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+#playsInfo .mode-word {
+	font-weight: 600;
+	color: var(--ink);
+}
+
+#saveState {
+	margin-left: auto;
+	flex-shrink: 0;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	color: var(--ink-3);
+}
+
+#saveState.error {
+	min-width: 0;
+	flex-shrink: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--danger);
+	font-weight: 600;
+}
+
+/* ---------------------------------------------------------------------------
+   Pixelmap mode. `body.pixelmap-mode` swaps the sidebar for the inspector and
+   the step bar for the map bar; nothing is rebuilt.
+   --------------------------------------------------------------------------- */
+
+#mapBar {
+	display: none;
+	align-items: center;
+	gap: 8px;
+	height: 40px;
+	padding: 0 10px;
+	background: var(--panel);
+	flex-shrink: 0;
+	min-width: 0;
+}
+
+body.pixelmap-mode #mapBar {
+	display: flex;
 }
 
 body.pixelmap-mode #sidebar,
@@ -441,12 +1745,49 @@ body.pixelmap-mode #stageCanvas {
 	cursor: crosshair;
 }
 
+#mapBar .segmented {
+	width: 150px;
+	flex-shrink: 0;
+}
+
+#screenSelectWrap {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-left: 6px;
+}
+
+.bar-spacer {
+	flex: 1;
+}
+
+#exportInfo {
+	font-size: 12px;
+	color: var(--ink-2);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 360px;
+	min-width: 0;
+	/* Clip the START of a long path so the folder name stays visible. The
+	   path itself sits in an LTR <bdi> (renderExportInfo() in app.js);
+	   without it, RTL reordering moved the leading "~" to the end. */
+	direction: rtl;
+	text-align: left;
+}
+
+#savePixelmapBtn {
+	height: 28px;
+	padding: 0 12px;
+}
+
+/* Inspector */
+
 #inspector {
 	display: none;
-	width: 300px;
+	width: 356px;
 	flex-shrink: 0;
 	background: var(--panel);
-	border-left: 1px solid var(--border);
 	overflow-y: auto;
 	min-height: 0;
 	padding-bottom: 16px;
@@ -456,170 +1797,1241 @@ body.pixelmap-mode #inspector {
 	display: block;
 }
 
-.inspector-head {
-	padding: 10px;
-	font-size: 12px;
-	color: var(--text);
-	border-bottom: 1px solid var(--border);
+.inspector-top {
 	position: sticky;
 	top: 0;
+	z-index: 2;
+	padding: 0 10px 10px;
 	background: var(--panel);
-	z-index: 1;
+	border-bottom: 2px solid var(--line);
+}
+
+/* Arena's panel tabs ("Composition | Layer | Clip"): centred words on a dark
+   strip, the selected one teal and bold. */
+.inspector-top .tabs {
+	display: flex;
+	gap: 0;
+	margin: 0 -10px 8px;
+	background: var(--ground);
+}
+
+.inspector-top .tabs .mode-btn {
+	flex: 1;
+	justify-content: center;
+	height: 26px;
+	background: var(--panel);
+	border: 0;
+	border-radius: var(--radius-tab) var(--radius-tab) 0 0;
+	color: var(--ink-2);
+	font-size: 12px;
+}
+
+.inspector-top .tabs .mode-btn:hover {
+	background: var(--row-hover);
+	color: var(--ink);
+}
+
+#inspector .tabs .mode-btn.current,
+#inspector .tabs .mode-btn.current:hover {
+	background: var(--tab-on);
+	color: var(--ink);
+	font-weight: 700;
+	cursor: default;
+}
+
+.scope-title {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--ink);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.scope-note {
+	margin: 2px 0 0;
+	font-size: 11px;
+	line-height: 1.45;
+	color: var(--ink-2);
+}
+
+.scope-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 3px;
+	margin-top: 6px;
+}
+
+.scope-chip {
+	max-width: 100%;
+	padding: 0 6px;
+	border: 1px solid var(--select);
+	border-radius: var(--radius);
+	font-size: 11px;
+	line-height: 16px;
+	color: var(--ink);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
 .inspector-clear {
-	margin: 8px 10px 0;
-	background: var(--bg);
-	color: var(--muted);
-	border: 1px solid var(--border);
-	border-radius: 4px;
-	padding: 4px 8px;
-	font-size: 11px;
-	cursor: pointer;
+	margin-top: 8px;
+	height: 22px;
 }
 
-.inspector-clear:hover {
-	border-color: var(--accent);
-	color: var(--text);
+.pm-group {
+	border-bottom: 2px solid var(--line);
 }
 
-.inspector-group {
-	padding: 14px 10px 4px;
-	font-size: 11px;
-	letter-spacing: 0.06em;
-	text-transform: uppercase;
-	color: var(--accent);
-}
-
-.inspector-note {
-	padding: 0 10px 6px;
-	font-size: 11px;
-	color: var(--muted);
-}
-
-.inspector-row {
-	display: grid;
-	grid-template-columns: 1fr 116px 20px;
+/* Group headers: Arena's effect header bars, triangle and all. */
+.pm-group > summary {
+	display: flex;
 	align-items: center;
 	gap: 6px;
-	padding: 3px 10px;
+	height: 24px;
+	padding: 0 3px 0 6px;
+	background: var(--header);
+	list-style: none;
+	cursor: pointer;
+	user-select: none;
+}
+
+.pm-group > summary::-webkit-details-marker {
+	display: none;
+}
+
+.pm-group > summary:hover {
+	background: var(--tab-on);
+}
+
+.pm-group > summary .chev {
+	width: 10px;
+	height: 10px;
+	color: var(--ink);
+	transition: transform 120ms var(--ease-out);
+}
+
+.pm-group[open] > summary .chev {
+	transform: rotate(90deg);
+}
+
+.pm-group-title {
+	flex: 1;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--ink);
+}
+
+.pm-changed {
+	padding: 0 5px;
+	background: rgba(0, 0, 0, 0.25);
+	border-radius: var(--radius);
+	font-size: 11px;
+	line-height: 16px;
+	color: var(--header-ink-2);
+	white-space: nowrap;
+}
+
+.pm-group > summary:hover .pm-changed {
+	color: var(--ink);
+}
+
+.pm-help-btn {
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	justify-content: center;
+	background: transparent;
+	color: var(--ink);
+}
+
+.pm-help-btn:hover,
+.pm-help-btn[aria-expanded="true"] {
+	background: rgba(0, 0, 0, 0.25);
+}
+
+.pm-help-btn .icon {
+	width: 13px;
+	height: 13px;
+}
+
+.pm-help {
+	margin: 0;
+	padding: 7px 10px;
+	background: var(--panel);
+	border-bottom: 1px solid var(--line);
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--ink-2);
+}
+
+.pm-body {
+	padding: 0;
+}
+
+/* Parameter rows: Arena's -- a right-aligned label column, the control, and
+   a black line under each row. */
+.inspector-row {
+	display: grid;
+	grid-template-columns: 124px minmax(0, 1fr) 22px;
+	align-items: center;
+	gap: 8px;
+	min-height: 28px;
+	padding: 2px 4px 2px 6px;
+	background: var(--row);
+	border-bottom: 1px solid var(--line);
 }
 
 .inspector-row label {
 	font-size: 12px;
-	color: var(--muted);
+	color: var(--ink-2);
+	text-align: right;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
+.inspector-row.overridden label {
+	color: var(--ink);
+	font-weight: 600;
+}
+
 .inspector-control {
 	display: flex;
-	justify-content: flex-end;
+	justify-content: flex-start;
+	min-width: 0;
 }
 
 .inspector-control input[type="text"],
 .inspector-control input[type="number"],
-.inspector-control select {
+.inspector-control select,
+.inspector-control .segmented {
 	width: 100%;
-	background: var(--bg);
-	color: var(--text);
-	border: 1px solid var(--border);
-	border-radius: 4px;
-	padding: 3px 6px;
-	font-size: 12px;
 }
 
 .inspector-control input[type="color"] {
 	width: 100%;
 	height: 22px;
-	background: var(--bg);
-	border: 1px solid var(--border);
-	border-radius: 4px;
-	padding: 1px;
+	padding: 2px;
+	background: var(--field);
+	border: 1px solid transparent;
+	border-radius: var(--radius);
 	cursor: pointer;
 }
 
-.inspector-control input[type="checkbox"] {
-	margin: 0 auto 0 0;
-	accent-color: var(--accent);
-	cursor: pointer;
+.inspector-control input[type="color"]:hover {
+	border-color: var(--field-border-focus);
+}
+
+.inspector-control input[type="color"]::-webkit-color-swatch-wrapper {
+	padding: 0;
+}
+
+.inspector-control input[type="color"]::-webkit-color-swatch {
+	border: none;
+	border-radius: var(--radius);
 }
 
 .logo-cell {
 	display: flex;
 	align-items: center;
-	gap: 4px;
+	gap: 3px;
 	width: 100%;
 }
 
 .logo-name {
 	flex: 1;
 	min-width: 0;
-	font-size: 11px;
-	color: var(--text);
+	font-size: 12px;
+	color: var(--ink);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
 .mini-btn {
-	background: var(--bg);
-	color: var(--muted);
-	border: 1px solid var(--border);
-	border-radius: 3px;
-	padding: 1px 5px;
-	font-size: 11px;
-	cursor: pointer;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	justify-content: center;
 	flex-shrink: 0;
 }
 
-.mini-btn:hover {
-	border-color: var(--accent);
-	color: var(--text);
+/* Visible only when this row actually has a value of its own -- an
+   always-visible reset says nothing about whether it was touched. */
+.inspector-reset {
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	justify-content: center;
+	background: transparent;
+	color: var(--ink-2);
 }
 
-/* Visible only when this row actually has a value of its own -- an
-   always-visible arrow would say nothing about whether it had been touched. */
-.inspector-reset {
-	background: none;
-	border: none;
-	color: var(--accent);
-	font-size: 13px;
-	cursor: pointer;
-	padding: 0;
-	line-height: 1;
+.inspector-reset:hover {
+	color: var(--ink);
+	background: var(--control-hover);
 }
 
 .inspector-reset.inactive {
 	visibility: hidden;
 }
 
-/* "In plugins" tick in the project toolbar. */
-#exposeLabel {
+/* ---------------------------------------------------------------------------
+   In-page dialog (dialog.js): Arena's modal -- #202020, a thick translucent
+   grey edge, round corners, a half-black scrim.
+   --------------------------------------------------------------------------- */
+
+.dialog-backdrop {
+	position: fixed;
+	inset: 0;
+	background: var(--scrim);
 	display: flex;
 	align-items: center;
-	gap: 5px;
+	justify-content: center;
+	z-index: 1000;
+	animation: dialog-fade 120ms var(--ease-out);
+}
+
+.dialog {
+	background: var(--modal);
+	border: 5px solid var(--modal-edge);
+	border-radius: var(--radius-modal);
+	background-clip: padding-box;
+	padding: 18px 18px 16px;
+	width: min(460px, calc(100vw - 32px));
+	animation: dialog-rise 160ms var(--ease-out);
+}
+
+@keyframes dialog-fade {
+	from { opacity: 0; }
+}
+
+@keyframes dialog-rise {
+	from { opacity: 0; transform: translateY(4px); }
+}
+
+.dialog-message {
+	margin: 0 0 14px;
+	font-size: 13px;
+	line-height: 1.5;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-width: 62ch;
+}
+
+.dialog-input {
+	width: 100%;
+	height: 28px !important;
+	margin-bottom: 14px;
+	font-size: 13px !important;
+}
+
+.dialog-buttons {
+	display: flex;
+	justify-content: flex-end;
+	gap: 6px;
+}
+
+.dialog-buttons button {
+	height: 28px;
+	padding: 0 14px;
 	font-size: 12px;
-	color: var(--muted);
+}
+
+/* In a modal the focused button is what Enter answers, so it is marked even
+   after a mouse click (dialog.js focuses Cancel on destructive questions). */
+.dialog-buttons button:focus {
+	outline: 2px solid var(--mint);
+	outline-offset: 2px;
+}
+
+.dialog-buttons .dialog-ok:focus {
+	outline-color: var(--ink);
+}
+
+.dialog-buttons .dialog-ok {
+	background: var(--mint);
+	color: var(--on-mint);
+	font-weight: 600;
+}
+
+.dialog-buttons .dialog-ok:hover {
+	background: var(--mint-2);
+}
+
+/* Destructive answers: the red outline, never mint -- the dialog says what
+   it is about to destroy before you press it. */
+.dialog-buttons .dialog-ok.danger {
+	background: transparent;
+	border-color: var(--danger);
+	color: var(--danger);
+}
+
+.dialog-buttons .dialog-ok.danger:hover {
+	background: var(--danger-solid);
+	border-color: var(--danger-solid);
+	color: var(--ink);
+}
+
+/* The export dialog's plan: one row per file, its pixel size, and a stamp
+   saying whether it is new or replaces a file already in the folder. */
+.export-plan {
+	margin: -4px 0 14px;
+}
+
+.export-list {
+	list-style: none;
+	margin: 0 0 10px;
+	padding: 0;
+	max-height: 220px;
+	overflow-y: auto;
+	background: var(--line);
+	border: 1px solid var(--line);
+}
+
+.export-list li {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto auto;
+	align-items: center;
+	gap: 10px;
+	padding: 5px 8px;
+	background: var(--row);
+	font-size: 12px;
+}
+
+.export-list li + li {
+	margin-top: 1px;
+}
+
+.export-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--ink);
+}
+
+.export-size {
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	color: var(--ink-2);
+}
+
+.export-version {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 12px;
+	color: var(--ink-2);
 	cursor: pointer;
+}
+
+.export-version:has(input:disabled) {
+	cursor: default;
+	color: var(--ink-3);
+}
+
+/* ---------------------------------------------------------------------------
+   Mode rail. Five modes do not fit the toolbar at the app's 900 px minimum,
+   so they are a vertical strip of tabs: pictogram over an 11 px word, the
+   current one mint with dark letters (Arena's selected column).
+   --------------------------------------------------------------------------- */
+
+.mode-rail {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	width: var(--rail-w);
+	flex-shrink: 0;
+	padding: 0;
+	background: var(--panel);
+}
+
+.mode-rail .mode-btn {
+	flex-direction: column;
+	justify-content: center;
+	gap: 4px;
+	width: 100%;
+	height: 54px;
+	padding: 0 2px;
+	background: var(--panel);
+	border: 0;
+	border-radius: 0;
+	color: var(--ink-2);
+	font-size: 11px;
+}
+
+.mode-rail .mode-btn .icon {
+	width: 18px;
+	height: 18px;
+}
+
+.mode-rail .mode-btn:hover {
+	color: var(--ink);
+	background: var(--row-hover);
+}
+
+/* Needs the #modeBar prefix to out-specify the hover rule above; the
+   original version of this bug made the current mode look like the idle one. */
+#modeBar .mode-btn.current,
+#modeBar .mode-btn.current:hover {
+	background: var(--mint);
+	color: var(--on-mint);
+	font-weight: 600;
+	cursor: default;
+}
+
+/* ---------------------------------------------------------------------------
+   Mode switches. One body class per mode decides which canvas, which right
+   panel and which bottom bar; nothing is rebuilt.
+   --------------------------------------------------------------------------- */
+
+#envCanvas {
+	display: none;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	background: var(--ground);
+	cursor: crosshair;
+}
+
+body.envelopes-mode #envCanvas {
+	display: block;
+}
+
+body.envelopes-mode #stageCanvas,
+body.envelopes-mode #canvasTools,
+body.envelopes-mode #stepBar,
+body.envelopes-mode #sidebar,
+body.factory-mode #sidebar {
+	display: none;
+}
+
+body.factory-mode #stageCanvas {
+	cursor: default;
+}
+
+body.factory-mode #factoryPanel,
+body.envelopes-mode #envelopePanel {
+	display: flex;
+}
+
+#envelopeList {
+	flex-shrink: 0;
+	max-height: 46%;
+}
+
+/* The one-action menu a right-click opens on an envelope segment. Placed at
+   the pointer by envelopes.js. */
+.env-menu {
+	min-width: 170px;
+	padding: 0;
+	z-index: 60;
+}
+
+/* ---------------------------------------------------------------------------
+   Views (slice list)
+   --------------------------------------------------------------------------- */
+
+.view-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 6px 0 8px;
+}
+
+.view-row select {
+	flex: 1;
+	min-width: 0;
+}
+
+/* A sequence that lights slices the active view leaves out. A plain stamp,
+   like Hidden: a state of the wall, not an alarm. */
+.seq-outside {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	font-variant-numeric: tabular-nums;
+}
+
+.seq-outside .icon {
+	width: 11px;
+	height: 11px;
+}
+
+/* ---------------------------------------------------------------------------
+   Factory, Directions and Envelopes panels: parameter rows with a
+   right-aligned label column, like the inspector.
+   --------------------------------------------------------------------------- */
+
+.fx-body {
+	display: flex;
+	flex-direction: column;
+	gap: 0;
+	padding: 0 0 8px;
+	flex-shrink: 0;
+}
+
+.fx-row {
+	display: grid;
+	grid-template-columns: 84px minmax(0, 1fr);
+	align-items: center;
+	gap: 8px;
+	min-height: 28px;
+	padding: 0 8px 0 6px;
+	background: var(--row);
+	border-bottom: 1px solid var(--line);
+}
+
+.fx-row > .field-label {
+	text-align: right;
+}
+
+.fx-row select,
+.fx-row input[type="number"] {
+	width: 100%;
+	min-width: 0;
+}
+
+.fx-note {
+	margin: 6px 10px 0;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--ink-2);
+	max-width: 60ch;
+}
+
+.fx-note:empty {
+	display: none;
+}
+
+#factoryState {
+	margin: 0;
+	padding: 5px 10px;
+	background: var(--panel);
+	border-bottom: 1px solid var(--line);
+	font-size: 11px;
+}
+
+/* A toggle in the control column, with its note or its action beside it. */
+.fx-toggle {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.fx-toggle button {
+	height: 20px;
+	margin-left: auto;
+}
+
+.fx-hint {
+	font-size: 11px;
+	color: var(--ink-3);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.fx-grid-head .count {
+	flex: 1;
+}
+
+#sustainInput:disabled,
+#releaseInput:disabled {
+	color: var(--ink-off);
+	background: var(--tab);
+}
+
+/* Factory: More. A collapsible group header like the inspector's; its count
+   says how many of its settings are on, so closing it never hides one. */
+.fx-more > summary {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 24px;
+	padding: 0 6px;
+	background: var(--tab);
+	list-style: none;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--ink);
+	cursor: pointer;
+	user-select: none;
+}
+
+.fx-more > summary::-webkit-details-marker {
+	display: none;
+}
+
+.fx-more > summary:hover {
+	background: var(--control-hover);
+}
+
+.fx-more-chevron {
+	width: 10px;
+	height: 10px;
+	transition: transform 120ms var(--ease-out);
+}
+
+.fx-more[open] .fx-more-chevron {
+	transform: rotate(90deg);
+}
+
+.fx-more-count {
+	margin-left: auto;
+	font-variant-numeric: tabular-nums;
+}
+
+.fx-more-count:not(:empty) {
+	padding: 0 5px;
+	background: var(--mint);
+	border-radius: var(--radius);
+	font-size: 11px;
+	line-height: 16px;
+	color: var(--on-mint);
+}
+
+.fx-more-body {
+	display: flex;
+	flex-direction: column;
+}
+
+/* Flip / Mirror X and Y: Arena's small square toggle buttons, mint when on. */
+.toggle-row {
+	display: inline-flex;
+	justify-self: start;
+	gap: 2px;
+}
+
+.toggle-btn {
+	min-width: 30px;
+	height: 20px;
+	padding: 0 8px;
+	justify-content: center;
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.toggle-btn.current,
+.toggle-btn.current:hover {
+	background: var(--mint);
+	color: var(--on-mint);
+}
+
+/* ---------------------------------------------------------------------------
+   Directions mode
+   --------------------------------------------------------------------------- */
+
+body.directions-mode #sidebar,
+body.directions-mode #stepBar {
+	display: none;
+}
+
+body.directions-mode #directionsPanel {
+	display: flex;
+}
+
+#directionsPanel > .fx-body:first-of-type {
+	padding: 8px;
+}
+
+.tabs.dir-target {
+	align-self: stretch;
+}
+
+.dir-sel-head h2 {
+	flex: 0 0 auto;
+	margin-right: 8px;
+}
+
+.dir-sel-head .count {
+	flex: 1;
 	white-space: nowrap;
 }
 
-#exposeLabel:hover {
-	color: var(--text);
+#directionsPanel .dir-sel-head + .fx-body {
+	padding: 6px 6px 8px;
+	gap: 6px;
 }
 
-#exposeLabel input {
-	accent-color: var(--accent);
-	cursor: pointer;
+.dir-presets {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 2px;
+}
+
+.dir-presets.one-column {
+	grid-template-columns: 1fr;
+}
+
+.dir-presets button {
+	justify-content: flex-start;
+	min-width: 0;
+	padding: 0 6px;
+}
+
+.dir-presets button span,
+.dir-menu-col button span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.dir-presets button.current,
+.dir-presets button.current:hover,
+.dir-menu-col button.current,
+.dir-menu-col button.current:hover {
+	background: var(--mint);
+	color: var(--on-mint);
+}
+
+/* With nothing selected the whole set waits: dim, but still legible. */
+.dir-presets button:disabled,
+.dir-reset:disabled {
+	color: var(--ink-3);
+}
+
+.dir-presets button.current:disabled {
+	background: var(--tab);
+	color: var(--ink-off);
+}
+
+.dir-reset {
+	align-self: flex-start;
+}
+
+.dir-readout {
+	min-height: 3em;
+	margin: 0;
+	padding-top: 6px;
+	border-top: 1px solid var(--line);
+}
+
+.dir-readout b {
+	font-weight: 600;
+	color: var(--ink);
+}
+
+.dir-cols {
+	font-size: 11px;
+}
+
+.dir-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 70px 70px;
+	align-items: center;
+	gap: 4px;
+	width: 100%;
+	height: 24px;
+	padding: 0 6px;
+	background: var(--row);
+	border-radius: 0;
+	text-align: left;
+}
+
+#dirSliceList li {
+	border-bottom: 1px solid var(--line);
+}
+
+.dir-row:hover {
+	background: var(--row-hover);
+}
+
+.dir-row.selected,
+.dir-row.selected:hover {
+	background: var(--mint);
+	color: var(--on-mint);
+}
+
+.dir-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 12px;
+	color: var(--ink);
+}
+
+.dir-row.selected .dir-name {
+	color: var(--on-mint);
+	font-weight: 600;
+}
+
+.dir-val {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	overflow: hidden;
+	white-space: nowrap;
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--ink);
+}
+
+.dir-val .icon {
+	width: 13px;
+	height: 13px;
+}
+
+/* Auto is the plugin's choice, not yours: secondary ink and lighter weight,
+   as the arrow is dashed on the wall. */
+.dir-val.auto {
+	font-weight: 400;
+	color: var(--ink-3);
+}
+
+.dir-row.selected .dir-val,
+.dir-row.selected .dir-val.auto {
+	color: var(--on-mint);
+}
+
+/* The right-click menu: both plugins side by side. */
+.dir-menu {
+	position: absolute;
+	top: 0;
+	left: 0;
+	min-width: 0;
+	width: 372px;
+	max-width: calc(100% - 8px);
+	z-index: 60;
+	padding: 0 0 6px;
+}
+
+.dir-menu-title {
+	margin: 0;
+	padding: 7px 10px;
+	background: var(--header);
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--ink);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dir-menu-cols {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 0;
+}
+
+.dir-menu-col {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.dir-menu-col + .dir-menu-col {
+	border-left: 1px solid var(--tab);
+}
+
+.dir-menu-head {
+	margin: 0;
+	padding: 8px 10px 3px;
+	font-size: 11px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: var(--label);
+}
+
+.dir-menu-col button {
+	justify-content: flex-start;
+	height: 28px;
+	padding: 0 10px;
+	background: transparent;
+	border-radius: 0;
+}
+
+.dir-menu-col button:hover {
+	background: var(--control);
+}
+
+/* ---------------------------------------------------------------------------
+   Monitor (toolbar)
+   --------------------------------------------------------------------------- */
+
+#monitorGroup,
+#helpGroup,
+#historyGroup,
+#settingsGroup {
+	flex-shrink: 0;
+}
+
+#historyGroup {
+	gap: 2px;
+}
+
+#monitorSummary {
+	gap: 6px;
+	padding: 0 6px;
+	list-style: none;
+}
+
+#monitorSummary::-webkit-details-marker {
+	display: none;
+}
+
+#monitorCount {
+	padding: 0;
+	font-size: 12px;
+	color: var(--ink-2);
+}
+
+.monitor-panel {
+	width: 420px;
+	max-width: calc(100vw - 40px);
+	padding: 0 12px 8px;
+}
+
+.monitor-panel .menu-group {
+	padding-left: 0;
+	padding-right: 0;
+}
+
+#monitorList {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	max-height: 50vh;
+	overflow-y: auto;
+}
+
+.monitor-row {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 3px;
+	padding: 6px 0;
+	border-top: 1px solid var(--tab);
+}
+
+.monitor-line {
+	font-size: 12px;
+	line-height: 1.4;
+	font-variant-numeric: tabular-nums;
+	color: var(--ink);
+}
+
+/* In the composition but not rendered right now: secondary ink, and the
+   stamp says so in words. */
+.monitor-row.idle .monitor-line {
+	color: var(--ink-2);
+}
+
+.monitor-panel .fx-note {
+	margin: 6px 0 0;
+	font-size: 11px;
+}
+
+/* ---------------------------------------------------------------------------
+   Import dialog
+   --------------------------------------------------------------------------- */
+
+.import-body {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin-bottom: 14px;
+}
+
+.import-body .fx-row {
+	padding: 0;
+	background: transparent;
+	border: 0;
+	grid-template-columns: 80px minmax(0, 1fr);
+}
+
+.import-body .fx-row select {
+	width: 100%;
+}
+
+.import-body .fx-note {
 	margin: 0;
 }
 
-#exposeInfo {
-	font-variant-numeric: tabular-nums;
-	color: var(--accent);
+.import-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	max-height: 168px;
+	overflow-y: auto;
+	background: var(--line);
+	border: 1px solid var(--line);
+}
+
+.import-list li {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	padding: 5px 8px;
+	background: var(--row);
+}
+
+.import-list li + li {
+	margin-top: 1px;
+}
+
+.import-list label {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 12px;
+	color: var(--ink);
+	cursor: pointer;
+}
+
+.import-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.import-list .stamp {
+	align-self: flex-start;
+	margin-left: 24px;
+}
+
+.import-preview {
+	display: block;
+	width: 100%;
+	height: 150px;
+	background: var(--ground);
+}
+
+.import-caption {
+	margin: 0;
+}
+
+/* ---------------------------------------------------------------------------
+   Narrower windows. The bars give up their least-read text first; nothing
+   wraps onto a second line, nothing scrolls sideways down to the app
+   window's 900 x 600 minimum (ChaserEditorApp.m).
+   --------------------------------------------------------------------------- */
+
+@media (max-width: 1320px) {
+	#captureInfo {
+		display: none;
+	}
+	/* The step tools keep their pictograms (and aria-labels) and give their
+	   words to the readout, which is the only place a thin slice's name
+	   appears on a small window. */
+	#toolsRow .tool-word,
+	#stepCountLabel .step-count-word {
+		display: none;
+	}
+	#duplicateStepBtn,
+	#insertStepBtn,
+	#removeStepBtn,
+	#fillBtn,
+	#fillPingPongBtn {
+		width: 22px;
+		padding: 0;
+		justify-content: center;
+	}
+}
+
+@media (max-width: 1180px) {
+	:root {
+		--side-w: 240px;
+	}
+	/* The toolbar's words go before anything that carries state: the field
+	   labels and the Undo / Redo / Keys words (each keeps its aria-label
+	   and its tooltip). */
+	#projectGroup .field-label,
+	#sourceGroup .field-label,
+	#historyGroup button span,
+	#keyHelp span {
+		display: none;
+	}
+	#historyGroup button {
+		padding: 0 6px;
+	}
+	#projectSelect {
+		width: 160px;
+	}
+	#sourceSelect {
+		width: 140px;
+	}
+	#toolsRow {
+		gap: 10px;
+	}
+	#inspector {
+		width: 328px;
+	}
+	.inspector-row {
+		grid-template-columns: 112px minmax(0, 1fr) 22px;
+	}
+	/* "35/44 steps" -> "35/44" (the tooltip still says steps), so a
+	   sequence name keeps the room on the narrower sidebar. */
+	.sequence-row .step-count .unit {
+		display: none;
+	}
+	.dir-row {
+		grid-template-columns: minmax(0, 1fr) 62px 62px;
+	}
+}
+
+@media (max-width: 1000px) {
+	:root {
+		--side-w: 232px;
+		--rail-w: 58px;
+	}
+	#refreshBtn > span,
+	#monitorCount .unit,
+	#dirSelCount .unit,
+	#fillOps .row-label,
+	#stepPosition .sp-word,
+	.preview-summary .ps-extra,
+	.preview-summary .ps-extra + .ps-sep {
+		display: none;
+	}
+	#workBar > .bar-group {
+		padding: 0 6px;
+	}
+	#refreshBtn {
+		padding: 0 6px;
+	}
+	#projectSelect {
+		width: 140px;
+		min-width: 96px;
+	}
+	#sourceSelect {
+		width: 120px;
+		min-width: 84px;
+	}
+	#toolsRow {
+		gap: 8px;
+	}
+	#transportRow {
+		gap: 8px;
+	}
+	.play-btn {
+		min-width: 64px;
+	}
+	#stepPosition {
+		min-width: 0;
+	}
+	.preview-summary-text {
+		max-width: 140px;
+	}
+	.fx-row {
+		grid-template-columns: 74px minmax(0, 1fr);
+	}
+	.inspector-row {
+		grid-template-columns: 104px minmax(0, 1fr) 22px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation: none !important;
+		transition: none !important;
+	}
 }

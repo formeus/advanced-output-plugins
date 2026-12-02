@@ -161,98 +161,144 @@ const SLICE_DEFAULTS = {
 // twice the slice. The old keys are stripped on load instead.
 const SHORT_SIDE_PERCENT_KEYS = { logoSize: 'logoSizePct', nameFontSize: 'nameFontPct', dataFontSize: 'dataFontPct' };
 
-// Drives the inspector. One row per property; `type` picks the widget.
+// Drives the inspector. One row per property; `type` picks the widget. This is
+// UI only -- the renderer reads values by `key` and never looks at this table,
+// so regrouping or relabelling rows here cannot change a pixel of the export.
+//
+// `scope` is 'project' (one value for the whole map) or 'slice' (the
+// selection, or the defaults every slice inherits when nothing is selected).
+// `open` is whether the group starts expanded; `help` sits behind the group's
+// info button. Labels are unique across the inspector on purpose: three rows
+// used to be called "Position" / "Font" / "Name".
 const PIXELMAP_SCHEMA = [
 	{
-		group: 'Project',
-		scope: 'project',
-		note: 'Applies to every screen.',
+		group: 'Name',
+		scope: 'slice',
+		open: true,
 		rows: [
-			{ key: 'font', label: 'Font', type: 'font' },
-			{ key: 'fontSize', label: 'Font Size', type: 'number', min: 4, max: 400, step: 1 },
-			{ key: 'position', label: 'Position', type: 'select', options: POSITIONS },
-			{ key: 'showScreenName', label: 'Show Screen Name', type: 'checkbox' },
-			{ key: 'showResolution', label: 'Show Resolution', type: 'checkbox' },
-			{ key: 'showProjectInfo', label: 'Show Project Info', type: 'checkbox' },
-			{ key: 'projectInfo', label: 'Project Info', type: 'text' },
-			{ key: 'showAspectRatio', label: 'Show Aspect Ratio', type: 'checkbox' },
-			{ key: 'showBorder', label: 'Show Border', type: 'checkbox' },
-			{ key: 'transparentBackground', label: 'Transparent Background', type: 'checkbox' },
-			{ key: 'background', label: 'Background', type: 'color' },
+			{ key: 'name', label: 'Display name', type: 'text', placeholder: '(slice name)' },
 		],
 	},
 	{
-		group: 'Main',
+		group: 'Panels',
 		scope: 'slice',
+		open: true,
+		help: 'Size X/Y is one panel in pixels, not a panel count. Fit to Slice treats it as a target and divides the slice into whole panels, so none is a clipped sliver; Exact Pixels keeps the size and clips the last row and column. Pixel pitch turns pixels into metres.',
 		rows: [
-			{ key: 'name', label: 'Name', type: 'text', placeholder: '(slice name)' },
+			{ key: 'panelMode', label: 'Panel grid', type: 'select', options: [ 'Fit to Slice', 'Exact Pixels' ] },
+			{ key: 'sizeX', label: 'Panel width px', type: 'number', min: 1, max: 4096, step: 1 },
+			{ key: 'sizeY', label: 'Panel height px', type: 'number', min: 1, max: 4096, step: 1 },
+			{ key: 'pitchH', label: 'Pitch horizontal mm', type: 'number', min: 0.1, max: 200, step: 0.1 },
+			{ key: 'pitchV', label: 'Pitch vertical mm', type: 'number', min: 0.1, max: 200, step: 0.1 },
 		],
 	},
 	{
-		group: 'Panel',
+		group: 'Colour & grid',
 		scope: 'slice',
-		note: 'Size X/Y is one panel in pixels. Fit to Slice treats it as a target and divides the slice into whole panels, so none is a clipped sliver; Exact Pixels keeps the size and clips the last row/column. Power and weight are per m² of LED. Auto Color spreads the hue of Color A across the slices; untick it to use Color A/B as they are.',
+		open: true,
+		help: 'Auto Color spreads the hue of Color A across the slices, keeping the shades of A and B; untick it to use Color A and B exactly as they are.',
 		rows: [
-			{ key: 'panelMode', label: 'Panel Grid', type: 'select', options: [ 'Fit to Slice', 'Exact Pixels' ] },
-			{ key: 'sizeX', label: 'Size X', type: 'number', min: 1, max: 4096, step: 1 },
-			{ key: 'sizeY', label: 'Size Y', type: 'number', min: 1, max: 4096, step: 1 },
-			{ key: 'pitchH', label: 'Horizontal Pixelpitch', type: 'number', min: 0.1, max: 200, step: 0.1 },
-			{ key: 'pitchV', label: 'Vertical Pixelpitch', type: 'number', min: 0.1, max: 200, step: 0.1 },
-			{ key: 'powerPerSqm', label: 'Power W/m²', type: 'number', min: 0, max: 5000, step: 1 },
-			{ key: 'weightPerSqm', label: 'Weight kg/m²', type: 'number', min: 0, max: 500, step: 0.1 },
-			{ key: 'voltage', label: 'Voltage', type: 'number', min: 1, max: 1000, step: 1 },
-			{ key: 'phases', label: 'Phases', type: 'number', min: 1, max: 3, step: 1 },
-			{ key: 'autoColor', label: 'Auto Color Per Slice', type: 'checkbox' },
+			{ key: 'autoColor', label: 'Auto colour per slice', type: 'checkbox' },
 			{ key: 'colorA', label: 'Color A', type: 'color' },
 			{ key: 'colorB', label: 'Color B', type: 'color' },
+			{ key: 'gridWidth', label: 'Grid line width', type: 'number', min: 0, max: 40, step: 0.5 },
+			{ key: 'gridColor', label: 'Grid colour', type: 'color' },
+		],
+	},
+	{
+		group: 'Panel coordinates',
+		scope: 'slice',
+		rows: [
 			{ key: 'coordinates', label: 'Coordinates', type: 'select', options: [ "Don't Show", 'Letter', 'Number', 'Letter, Number', 'Number, Letter' ] },
-			{ key: 'coordFontPct', label: 'Coordinate Font Size %', type: 'number', min: 1, max: 100, step: 1 },
-			{ key: 'gridWidth', label: 'Grid Line Width', type: 'number', min: 0, max: 40, step: 0.5 },
-			{ key: 'gridColor', label: 'Grid Color', type: 'color' },
+			{ key: 'coordFontPct', label: 'Coordinate size %', type: 'number', min: 1, max: 100, step: 1 },
 		],
 	},
 	{
 		group: 'Logo',
 		scope: 'slice',
-		note: 'Drop a .png/.jpg onto the canvas. Size is a percent of the slice\'s shorter side.',
+		open: true,
+		help: 'Drop a .png or .jpg onto the canvas, or choose one here. Size is a percent of the slice\'s shorter side.',
 		rows: [
-			{ key: 'logo', label: 'Logo', type: 'logo' },
-			{ key: 'logoSizePct', label: 'Size %', type: 'number', min: 1, max: 200, step: 0.5 },
-			{ key: 'logoPosition', label: 'Position', type: 'select', options: POSITIONS },
+			{ key: 'logo', label: 'Logo file', type: 'logo' },
+			{ key: 'logoSizePct', label: 'Logo size %', type: 'number', min: 1, max: 200, step: 0.5 },
+			{ key: 'logoPosition', label: 'Logo position', type: 'select', options: POSITIONS },
 		],
 	},
 	{
-		group: 'Info',
+		group: 'Labels',
 		scope: 'slice',
-		note: 'Font sizes are a percent of the slice\'s shorter side. Everything sharing a position stacks into one block.',
+		help: 'Font sizes are a percent of the slice\'s shorter side. Everything that shares a position stacks into one block, so nothing overlaps.',
 		rows: [
-			{ key: 'infoFont', label: 'Font', type: 'font' },
+			{ key: 'infoFont', label: 'Label font', type: 'font' },
 			{ key: 'orientation', label: 'Orientation', type: 'select', options: [ 'Normal', 'Rotated' ] },
+			{ key: 'nameFontPct', label: 'Name size %', type: 'number', min: 0.2, max: 40, step: 0.1 },
+			{ key: 'dataFontPct', label: 'Data size %', type: 'number', min: 0.2, max: 40, step: 0.1 },
+			{ key: 'units', label: 'Units', type: 'select', options: [ 'Metric', 'Imperial' ] },
+		],
+	},
+	{
+		group: 'Label positions',
+		scope: 'slice',
+		rows: [
 			{ key: 'namePos', label: 'Name', type: 'select', options: POSITIONS },
-			{ key: 'nameFontPct', label: 'Name Font Size %', type: 'number', min: 0.2, max: 40, step: 0.1 },
-			{ key: 'dataFontPct', label: 'Data Font Size %', type: 'number', min: 0.2, max: 40, step: 0.1 },
-			{ key: 'topLeftPos', label: 'TopLeft', type: 'select', options: POSITIONS },
+			{ key: 'topLeftPos', label: 'Top-left X,Y', type: 'select', options: POSITIONS },
 			{ key: 'resolutionPos', label: 'Resolution', type: 'select', options: POSITIONS },
-			{ key: 'aspectPos', label: 'Aspect Ratio', type: 'select', options: POSITIONS },
-			{ key: 'physicalPos', label: 'Physical Size', type: 'select', options: POSITIONS },
+			{ key: 'aspectPos', label: 'Aspect ratio', type: 'select', options: POSITIONS },
+			{ key: 'physicalPos', label: 'Physical size', type: 'select', options: POSITIONS },
 			{ key: 'powerPos', label: 'Power', type: 'select', options: POSITIONS },
 			{ key: 'weightPos', label: 'Weight', type: 'select', options: POSITIONS },
-			{ key: 'units', label: 'Units', type: 'select', options: [ 'Metric', 'Imperial' ] },
+		],
+	},
+	{
+		group: 'Power & weight',
+		scope: 'slice',
+		help: 'Per square metre of LED, the way panel datasheets quote them. Current is P / (√3 · V) on three phases, P / V on one.',
+		rows: [
+			{ key: 'powerPerSqm', label: 'Power W/m²', type: 'number', min: 0, max: 5000, step: 1 },
+			{ key: 'weightPerSqm', label: 'Weight kg/m²', type: 'number', min: 0, max: 500, step: 0.1 },
+			{ key: 'voltage', label: 'Voltage V', type: 'number', min: 1, max: 1000, step: 1 },
+			{ key: 'phases', label: 'Phases', type: 'number', min: 1, max: 3, step: 1 },
 		],
 	},
 	{
 		group: 'Deco',
 		scope: 'slice',
-		note: 'Circle is stretched to fit the slice; Inner Circle stays a true circle, so it goes oval if the output is stretched.',
+		help: 'Circle is stretched to fit the slice; Inner circle stays a true circle, so it goes oval if the output is stretched -- which is what it is there to show.',
 		rows: [
 			{ key: 'cross', label: 'Cross', type: 'checkbox' },
 			{ key: 'circle', label: 'Circle (fits slice)', type: 'checkbox' },
-			{ key: 'innerCircle', label: 'Inner Circle (true)', type: 'checkbox' },
-			{ key: 'innerCirclePct', label: 'Inner Circle Size %', type: 'number', min: 1, max: 200, step: 1 },
-			{ key: 'corners', label: 'Corner Points', type: 'checkbox' },
-			{ key: 'lineWidth', label: 'Line Width', type: 'number', min: 0, max: 40, step: 0.5 },
-			{ key: 'dotSize', label: 'Dot Size', type: 'number', min: 0, max: 200, step: 1 },
-			{ key: 'decoColor', label: 'Color', type: 'color' },
+			{ key: 'innerCircle', label: 'Inner circle (true)', type: 'checkbox' },
+			{ key: 'innerCirclePct', label: 'Inner circle size %', type: 'number', min: 1, max: 200, step: 1 },
+			{ key: 'corners', label: 'Corner points', type: 'checkbox' },
+			{ key: 'lineWidth', label: 'Line width', type: 'number', min: 0, max: 40, step: 0.5 },
+			{ key: 'dotSize', label: 'Dot size', type: 'number', min: 0, max: 200, step: 1 },
+			{ key: 'decoColor', label: 'Deco colour', type: 'color' },
+		],
+	},
+	{
+		group: 'Title block',
+		scope: 'project',
+		open: true,
+		help: 'One block of text for the whole map (or for each screen in the Output map): screen name, resolution, your own line of info.',
+		rows: [
+			{ key: 'position', label: 'Title position', type: 'select', options: POSITIONS },
+			{ key: 'font', label: 'Title font', type: 'font' },
+			{ key: 'fontSize', label: 'Title size px', type: 'number', min: 4, max: 400, step: 1 },
+			{ key: 'showScreenName', label: 'Show screen name', type: 'checkbox' },
+			{ key: 'showResolution', label: 'Show resolution', type: 'checkbox' },
+			{ key: 'showAspectRatio', label: 'Show aspect ratio', type: 'checkbox' },
+			{ key: 'showProjectInfo', label: 'Show project info', type: 'checkbox' },
+			{ key: 'projectInfo', label: 'Project info', type: 'text' },
+		],
+	},
+	{
+		group: 'Background',
+		scope: 'project',
+		open: true,
+		rows: [
+			{ key: 'showBorder', label: 'Show border', type: 'checkbox' },
+			{ key: 'transparentBackground', label: 'Transparent background', type: 'checkbox' },
+			{ key: 'background', label: 'Background colour', type: 'color' },
 		],
 	},
 ];
@@ -1165,6 +1211,10 @@ function drawProjectOverlay( ctx, tf, M, mapW, mapH, opts )
 function computePixelmapTransform()
 {
 	const { w, h } = pixelmapCanvasSize();
+	// Same fit as the Sequences view, clear of the zoom controls (app.js).
+	// PREVIEW only -- the export draws at identity and never calls this.
+	if( typeof fitRect === 'function' )
+		return fitRect( 0, 0, Math.max( 1, w ), Math.max( 1, h ) );
 	const pad = 24 * devicePixelRatio;
 	const availW = Math.max( 1, canvas.width - pad * 2 );
 	const availH = Math.max( 1, canvas.height - pad * 2 );
@@ -1178,8 +1228,8 @@ function computePixelmapTransform()
 
 function canvasMessage( text )
 {
-	ctx.fillStyle = '#7c8998';
-	ctx.font = `${ 14 * devicePixelRatio }px sans-serif`;
+	ctx.fillStyle = STAGE.message;
+	ctx.font = `${ 14 * devicePixelRatio }px ${ STAGE.font }`;
 	ctx.textAlign = 'center';
 	ctx.textBaseline = 'middle';
 	ctx.fillText( text, canvas.width / 2, canvas.height / 2 );
@@ -1206,7 +1256,9 @@ function renderPixelmapPreview()
 
 	const screen = currentScreen();
 	const { w, h } = pixelmapCanvasSize();
-	const tf = computePixelmapTransform();
+	// Fit, then the viewer's zoom/pan (app.js). PREVIEW only: the export below
+	// builds its own identity transform and never reads this.
+	const tf = viewTransform( computePixelmapTransform() );
 
 	drawPixelmap( ctx, tf, {
 		mapW: w,
@@ -1216,13 +1268,12 @@ function renderPixelmapPreview()
 	} );
 
 	// Selection outline, preview only -- never part of the exported image.
+	// White, the canvas's selection colour, over a black keyline so it holds
+	// up on a bright test card as well as a dark one.
 	const selected = new Set( state.selection );
 	if( selected.size > 0 )
 	{
 		ctx.save();
-		ctx.strokeStyle = '#5ac8fa';
-		ctx.lineWidth = 2.5 * devicePixelRatio;
-		ctx.setLineDash( [ 7 * devicePixelRatio, 4 * devicePixelRatio ] );
 		for( const s of projectSlices() )
 		{
 			if( !selected.has( s.sliceName ) )
@@ -1231,6 +1282,13 @@ function renderPixelmapPreview()
 			if( !q )
 				continue;
 			tracePoints( ctx, q.map( ( [ x, y ] ) => [ x * tf.scale + tf.offsetX, y * tf.scale + tf.offsetY ] ) );
+			ctx.setLineDash( [] );
+			ctx.strokeStyle = STAGE.gap;
+			ctx.lineWidth = 4.5 * devicePixelRatio;
+			ctx.stroke();
+			ctx.strokeStyle = STAGE.select;
+			ctx.lineWidth = 2 * devicePixelRatio;
+			ctx.setLineDash( [ 7 * devicePixelRatio, 4 * devicePixelRatio ] );
 			ctx.stroke();
 		}
 		ctx.restore();
@@ -1240,8 +1298,8 @@ function renderPixelmapPreview()
 	{
 		const { x0, y0, x1, y1 } = state.lasso;
 		ctx.save();
-		ctx.strokeStyle = '#5ac8fa';
-		ctx.fillStyle = 'rgba(90,200,250,0.12)';
+		ctx.strokeStyle = STAGE.select;
+		ctx.fillStyle = STAGE.selectFill;
 		ctx.lineWidth = 1.5 * devicePixelRatio;
 		ctx.fillRect( x0, y0, x1 - x0, y1 - y0 );
 		ctx.strokeRect( x0, y0, x1 - x0, y1 - y0 );
@@ -1267,56 +1325,197 @@ async function exportPixelmap()
 
 	if( outputGeometryMissing() )
 	{
-		alert( 'This project has no output geometry yet.\n\nHit Refresh to pull it in from the screen setup, then export again.' );
+		uiAlert( 'This project has no output geometry yet.\n\nHit Refresh to pull it in from the screen setup, then export again.' );
 		return;
 	}
+
+	// The output can be more than one screen, and each has its own resolution
+	// and its own coordinate space -- which is exactly why the reference asks
+	// for a folder rather than a file name.
+	const targets = ( pm.view === 'output'
+		? pixelmapScreens().map( sc => ( { screenName: sc.name } ) )
+		: [ { screenName: null } ] ).map( target => {
+		const { w, h } = pixelmapCanvasSize( target.screenName );
+		const label = target.screenName != null ? ( target.screenName || 'Screen' ) : 'Input';
+		return {
+			screenName: target.screenName,
+			w,
+			h,
+			pxW: Math.max( 1, Math.round( w ) ),
+			pxH: Math.max( 1, Math.round( h ) ),
+			stem: `${ sanitiseFileName( p.name ) } - ${ sanitiseFileName( label ) }`,
+		};
+	} );
+
+	// Say what is about to be written, and what it would overwrite, BEFORE
+	// writing anything: an export into a folder of last week's maps used to
+	// replace them without a word. The folder is captured once, here, so the
+	// files checked are the files written.
+	const folder = pm.folder || '';
+	const check = await checkPixelmapFolder( folder, targets.map( t => `${ t.stem }.png` ) );
+	const choice = await askExportDialog( targets, check );
+	if( !choice || project() !== p )
+		return;
+	const suffix = choice.versioned && check ? `-v${ check.nextVersion }` : '';
 
 	// Wait for every logo BEFORE drawing anything. Without this the PNG comes
 	// out without the logo whenever it wasn't already cached.
 	const used = logosInUse( projectSlices().filter( s => !isHidden( s ) ) );
 	await Promise.all( used.map( awaitLogo ) );
 
-	// The output can be more than one screen, and each has its own resolution
-	// and its own coordinate space -- which is exactly why the reference asks
-	// for a folder rather than a file name.
-	const targets = pm.view === 'output'
-		? pixelmapScreens().map( sc => ( { screenName: sc.name } ) )
-		: [ { screenName: null } ];
-
 	const written = [];
+	const savedFolder = check ? check.displayFolder : ( folder || '~/Documents/Resolume Arena/Pixelmaps' );
 	for( const target of targets )
 	{
-		const { w, h } = pixelmapCanvasSize( target.screenName );
 		const off = document.createElement( 'canvas' );
-		off.width = Math.max( 1, Math.round( w ) );
-		off.height = Math.max( 1, Math.round( h ) );
+		off.width = target.pxW;
+		off.height = target.pxH;
 		const octx = off.getContext( '2d' );
 
-		// Identity transform: same renderer, no fit-to-canvas scaling. This is
-		// the whole reason the export matches the preview.
+		// Identity transform: same renderer, no fit-to-canvas scaling and none
+		// of the preview's zoom/pan. This is the whole reason the export
+		// matches the preview -- and stays byte-identical at any zoom.
 		drawPixelmap( octx, { scale: 1, offsetX: 0, offsetY: 0 }, {
-			mapW: w,
-			mapH: h,
+			mapW: target.w,
+			mapH: target.h,
 			screenName: target.screenName,
 			preview: false,
 		} );
 
-		const label = target.screenName != null ? ( target.screenName || 'Screen' ) : 'Input';
-		const name = `${ sanitiseFileName( p.name ) } - ${ sanitiseFileName( label ) }.png`;
+		const name = `${ target.stem }${ suffix }.png`;
 
 		const res = await fetch( '/api/pixelmap', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify( { name, dataUrl: off.toDataURL( 'image/png' ), folder: pm.folder || '' } ),
+			body: JSON.stringify( { name, dataUrl: off.toDataURL( 'image/png' ), folder } ),
 		} );
 		const data = await res.json().catch( () => ( {} ) );
 		if( !res.ok || data.error )
 		{
-			alert( `Could not save "${ name }":\n\n${ data.error || res.statusText }` );
+			uiAlert( `Could not save "${ name }":\n\n${ data.error || res.statusText }` +
+				( written.length > 0 ? `\n\n${ written.length } other PNG${ written.length === 1 ? ' was' : 's were' } saved before it.` : '' ) );
 			return;
 		}
-		written.push( data.path || name );
+		written.push( name );
 	}
 
-	alert( `Saved ${ written.length } pixelmap${ written.length === 1 ? '' : 's' }:\n\n${ written.join( '\n' ) }` );
+	uiAlert( `Saved ${ written.length } PNG${ written.length === 1 ? '' : 's' } to ${ savedFolder }\n\n${ written.join( '\n' ) }` );
+}
+
+// Asks the server which of these file names already exist in the export
+// folder, and which version number is the next free one for ALL of them. It
+// only looks -- nothing is written -- and it takes base names only, exactly
+// like the save itself. null when the server can't answer (one older than
+// this page: static/ is served per request, server.py is not), and the dialog
+// then says it could not check instead of claiming the files are new.
+async function checkPixelmapFolder( folder, names )
+{
+	try
+	{
+		const res = await fetch( '/api/pixelmap/check', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify( { folder, names } ),
+		} );
+		if( !res.ok )
+			return null;
+		const data = await res.json();
+		if( !data || !Array.isArray( data.exists ) || data.exists.length !== names.length )
+			return null;
+		return {
+			exists: data.exists.map( Boolean ),
+			nextVersion: Number( data.nextVersion ) >= 2 ? Number( data.nextVersion ) : 2,
+			displayFolder: String( data.displayFolder || folder || '~/Documents/Resolume Arena/Pixelmaps' ),
+		};
+	}
+	catch ( e )
+	{
+		return null;
+	}
+}
+
+// The export dialog: every file that will be written, its size, and whether
+// it is new or replaces one already there; plus "add a version number".
+// Resolves { versioned } on Export, null on Cancel.
+async function askExportDialog( targets, check )
+{
+	const body = document.createElement( 'div' );
+	body.className = 'export-plan';
+
+	const list = document.createElement( 'ul' );
+	list.className = 'export-list';
+	list.setAttribute( 'aria-label', 'Files to write' );
+	body.appendChild( list );
+
+	const versionLabel = document.createElement( 'label' );
+	versionLabel.className = 'export-version';
+	const versionBox = document.createElement( 'input' );
+	versionBox.type = 'checkbox';
+	versionBox.disabled = !check;
+	const versionText = document.createElement( 'span' );
+	versionLabel.appendChild( versionBox );
+	versionLabel.appendChild( versionText );
+	body.appendChild( versionLabel );
+
+	function renderPlan()
+	{
+		const versioned = versionBox.checked && !!check;
+		const suffix = versioned ? `-v${ check.nextVersion }` : '';
+		list.replaceChildren();
+		targets.forEach( ( t, i ) => {
+			const li = document.createElement( 'li' );
+			const name = document.createElement( 'span' );
+			name.className = 'export-name';
+			name.textContent = `${ t.stem }${ suffix }.png`;
+			name.title = name.textContent;
+			const size = document.createElement( 'span' );
+			size.className = 'export-size';
+			size.textContent = `${ t.pxW } × ${ t.pxH }`;
+			const stamp = document.createElement( 'span' );
+			let status = 'not checked';
+			if( check )
+				status = versioned || !check.exists[ i ] ? 'new' : 'overwrites';
+			stamp.className = 'stamp' + ( status === 'overwrites' ? ' stamp-danger' : '' );
+			stamp.textContent = status;
+			li.appendChild( name );
+			li.appendChild( size );
+			li.appendChild( stamp );
+			list.appendChild( li );
+		} );
+		versionText.textContent = check
+			? `Add a version number (-v${ check.nextVersion }, the next free one)`
+			: 'Add a version number — the server could not check the folder; quit and reopen the app';
+		// The button says what pressing it does: when files are already
+		// there it overwrites them, and "Export" hid that behind a stamp.
+		const ok = body.closest ? body.closest( '.dialog' ) : null;
+		const okBtn = ok ? ok.querySelector( '.dialog-ok' ) : null;
+		if( okBtn )
+		{
+			// The label flips between Export and Overwrite with the version
+			// tick, and the danger outline has to follow it.
+			okBtn.textContent = exportOkLabel();
+			okBtn.classList.toggle( 'danger', isDestructiveLabel( okBtn.textContent ) );
+		}
+	}
+
+	const n = targets.length;
+	function exportOkLabel()
+	{
+		const versioned = versionBox.checked && !!check;
+		const over = check && !versioned ? check.exists.filter( Boolean ).length : 0;
+		if( over === 0 )
+			return n === 1 ? 'Export' : `Export ${ n }`;
+		if( over === n )
+			return n === 1 ? 'Overwrite' : `Overwrite ${ n }`;
+		return `Export ${ n }, overwrite ${ over }`;
+	}
+	versionBox.addEventListener( 'change', renderPlan );
+	renderPlan();
+
+	const where = check ? check.displayFolder : 'the export folder';
+	const ok = await uiDialog( `Export ${ n } PNG${ n === 1 ? '' : 's' } to ${ where }`, {
+		body,
+		okLabel: exportOkLabel(),
+	} );
+	return ok ? { versioned: versionBox.checked && !!check } : null;
 }
