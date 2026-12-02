@@ -13,8 +13,9 @@ This folder is a **standalone CMake project**, sharing only the repo-root
 FFGL SDK/tooling with the sibling plugins — never source code.
 `ScreenSetupParser.{h,cpp}` and the shader pair are **deliberate verbatim
 copies** of Chaser's (confirmed choice over a shared library, see
-`../Bumper/CLAUDE.md` for the same reasoning). Random does **not** copy
-`SequenceFileParser` — it has no Sequence File mode, nothing to parse.
+`../Bumper/CLAUDE.md` for the same reasoning). It also carries its own
+verbatim copy of `SequenceFileParser` — not for sequences (it has none) but
+for `hiddenSlices`, `views` and `envelopes` from the same file.
 
 ## What's different from Chaser
 
@@ -22,16 +23,21 @@ copies** of Chaser's (confirmed choice over a shared library, see
   membership internally (a randomly-sized, randomly-chosen subset of the
   filtered slice list), so there's nothing to select a Sequence or Pattern
   for.
-- **`Max Slices`** (1–7, hard-capped in code to
-  `min(maxSlices, 7, totalSlots/2)` — this exact rule, including the 7 cap
-  and the half-of-available cap, is copied directly from the real product's
-  documentation, not invented) controls how large the random subset can be;
-  the actual count drawn each reshuffle is uniformly random in
-  `[1, maxAllowed]`.
+- **`Max Slices`** (slider 1–32, real units via `AddRangedParam`, capped at
+  runtime to `max(1, min(round(maxSlices), totalSlots/2))`) controls how
+  large the random subset can be; the actual count drawn each selection is
+  uniformly random in `[1, maxAllowed]`. The half-of-available rule is the
+  real product's documented one. Its other half — "a maximum of 7" — was a
+  hard cap here too until Phase C, when the user asked for more: on a wall of
+  a few hundred slices seven lit at once reads as almost nothing. The 7 is
+  now simply gone (range 1–32), not a second cap; a small wall behaves
+  exactly as before because the half rule bites first. Don't reinstate the 7
+  "to match the docs".
 - **`Speed`** denormalizes to a reshuffle interval in seconds (same
   higher-is-faster inversion as Bumper's Fade Speed/Blast Speed), and
   doubles as the Sustain/Release envelope's window length basis — "how fast
-  slices fade out and the next random selection is made," per the docs.
+  slices fade out and the next random selection is made," per the docs. In
+  Manual mode it is only the latter: each selection's fade length.
 - **Genuinely random, not deterministic.** Chaser's own `Random` *Pattern*
   option is a pure hash of `(step, seed)` so every instance computes the
   same result independently (needed when there could be many instances).
@@ -39,13 +45,104 @@ copies** of Chaser's (confirmed choice over a shared library, see
   explicitly wants real randomness ("I love random number generation"), so
   it uses an instance-local `std::mt19937` seeded from `std::random_device`
   — no seed param, no reproducibility, by design.
-- **Envelope uses a `selectionHistory` deque** (most-recent-first, capped
-  at 40 entries) of `(chosen slice names, timestamp)` pairs instead of
-  Bumper's `(stepIndex, timestamp)` — membership test per slice is a plain
-  `std::find` against the chosen-names vector, not `isActiveAt`, since
-  there's no Pattern/Sequence File logic to consult.
+- **Envelope uses a `selectionHistory` deque** (most-recent-first) of
+  `(chosen slice names, timestamp)` pairs instead of Bumper's
+  `(stepIndex, timestamp)`. Each selection is gated by **its own** age
+  (`HitGate`), and a slice takes the newest selection still in the fade
+  window that chose it — so overlapping selections fade independently.
+  `SelectionGates()` computes this by walking the history once and looking
+  each chosen name up (name → slot map, duplicates chained), instead of the
+  old walk-the-history-per-slice with a linear `std::find`: same answer
+  (the scratch test compares the two over 400 random histories, bit for
+  bit), but the old loop was 2.6 ms/frame at 1024 slices with a long Manual
+  history.
+- **The history is pruned by AGE, not by count.** Every frame, entries older
+  than the current fade window (`hold + interval`) are dropped — they can
+  never light anything again. It used to be capped at 40 entries, which was
+  harmless while only the Speed timer added selections (at most ~10 fit in
+  any window) and became a bug the moment Manual existed: hammering Next a
+  few times a second would have cut selections that were still fading.
+  `kHistoryCap` (4096) is now only a backstop. Corollary worth knowing:
+  lowering Speed/Echoes and raising it again does not resurrect selections
+  that fell out of the shorter window.
+- **`View`** (index 1, after Project). `All` = every slice minus
+  `hiddenSlices`; a custom view from the editor replaces that filter (hidden
+  is *not* applied on top) and restricts both the shuffle and the hit test.
+  **`Envelope`** (last, after Release) as in Chaser. Full reasoning, and why
+  the Project setter reloads the file itself: `../Chaser/CLAUDE.md` →
+  "Envelope and View".
+- **An empty (or unmatched) custom view draws BLACK** since Phase C. It
+  used to fall through to `SliceCount 0`, which is the shader's deliberate
+  "nothing loaded" passthrough — so picking an empty view mid-show flashed
+  the whole unmasked clip onto the wall. The plugin now uploads **one
+  never-hit column** (a 1 px quad at (-10,-10), opacity 0) and sets
+  `SliceCount 1`, so every pixel takes the ordinary "outside every slice"
+  path. Same idea as Outliner/Tiler (theirs is an inside-out bounding box;
+  `random.frag` has no box row), and **no shader change**, so no
+  remove/re-add for this one. `All` with zero slices loaded keeps the
+  passthrough — that is still the right failure mode for "no screen setup".
+- **Panel (Phase C):** `Project 0, View 1, Scaling 2, Max Slices 3,
+  Mode 4, Next 5, Speed 6, Echoes 7, Sustain 8, Release 9, Envelope 10`.
+  Mode/Next went between Max Slices and Speed (the reference product's
+  "Mode, Speed | Next" grouping), so Max Slices kept its index and Speed and
+  everything after it moved up **two** — the user accepted this, same trade
+  as Project and View. An older composition comes back two slots out of place
+  from Speed on.
 - **No `Sort Direction`.** A random subset has no ordering concept, so this
   param is dropped entirely rather than kept-but-unused.
+
+## Mode and Next (Phase C)
+
+- **`Mode`** (`FF_TYPE_OPTION`, `Auto | Manual`). **Auto** is the old
+  behaviour: a new selection every Speed interval. **Manual** never picks on
+  its own — the wall sits still (dark, once the last selection has faded)
+  until `Next`.
+- **`Next`** (`FF_TYPE_EVENT`, like Bumper's). In **Manual** each press is
+  one new random selection, which then fades on its own with the Speed
+  interval as its fade length plus Echoes/Sustain/Release/Envelope exactly as
+  an Auto selection would. Rapid presses stack: every selection keeps its own
+  fade (see the history notes above). In **Auto** a press forces a reshuffle
+  *now* and restarts the Speed timer from the press — so mapping Next to a
+  beat (MIDI, a BPM-synced trigger) lands selections on the beat, with the
+  timer only filling gaps when the beat stops.
+- **The setter only records the press time** (`pendingNextPresses`); the
+  selection is picked in the next `ProcessOpenGL`, because picking needs the
+  frame's filtered slice list. Each press keeps its own timestamp, so two
+  presses inside one frame are two selections, and a fade starts at the
+  press, not at the frame. Presses with nothing to pick from (empty view, no
+  slices) are dropped, not saved up — otherwise a view switch could release
+  a burst of stale presses. The release edge (host sends 0) is ignored.
+- **Nothing is hidden in Manual.** Hiding the Speed-only controls was
+  considered; there are none — Speed is the fade length in Manual, and Max
+  Slices/Echoes/Sustain/Release/Envelope all still apply. If a Manual-only
+  label were ever wanted ("Fade" instead of "Speed"), that is a rename, not a
+  visibility toggle.
+
+## 1024 slices (Phase C)
+
+The `SliceData` texture is 1024 columns wide (was 256); slices past that are
+dropped in file order and **logged once** (`Random: N visible slices, only the
+first 1024 …`) — it used to cut silently. The per-frame CPU path was made to
+scale with it: the view/hidden filter goes through a hash set, quad areas are
+computed once per slice for the sort, and the gates come from
+`SelectionGates()`. Measured at 1024 slices with a 360-entry Manual history:
+2.6 → 0.3 ms/frame CPU. The GPU side is a different story and is shared by
+every sibling — see `../Chaser/CLAUDE.md` → "1024 slices".
+
+## Scaling: Mask / Fill / Stretch (Phase D)
+
+`Scaling` (index 2) is visible and works, identically to Chaser's: `random.frag`
+carries a verbatim copy of `ScaledSample()`/`InvBilinear`, and the plugin only
+uploads `uniform int Scaling`. Mask is byte-identical to before (checked per
+view); the default is **Mask**, not the reference product's Fill, because
+saved compositions omit a parameter at its default and would otherwise switch
+to Fill on load. Two Random-specific consequences, both deliberate: the
+never-hit column of an empty view is never "hit", so it stays black under
+Fill/Stretch too; and a custom view that leaves out a slice nested inside
+another drops it from the hit test, so the outer slice owns that area and
+shows its own picture there. Maths, traps and the verification table:
+`../Chaser/CLAUDE.md` → "Scaling: Mask / Fill / Stretch (Phase D)". Shader
+change → remove/re-add the effect.
 
 ## Shared-with-Chaser bug fixes applied here
 
@@ -64,13 +161,9 @@ copies** of Chaser's (confirmed choice over a shared library, see
   location.
 
 - Everything already excluded for Chaser/Bumper (no live Slice-geometry
-  API, no Blend Mode param, no Fill/Stretch implementation yet) — see
+  API, no Blend Mode param) — see
   `../Chaser/CLAUDE.md`.
 - **No shared library with Chaser/Bumper** — confirmed, full independence.
-- **No real "View" feature** (real product: named, app-authored slice
-  subsets) — `Screen Filter` (substring on Screen name, already built for
-  Chaser) is the deliberate v1 stand-in; building actual Views into
-  `Chaser/SequenceEditor/` is future scope, ask before building it.
 - **No seed/determinism param** — see "genuinely random" above; don't add
   one to make it match Chaser's Pattern=Random behavior, that's the wrong
   plugin for that use case.
@@ -87,6 +180,22 @@ cmake --build build --target install_dev
 
 Same shader-reload caveat as Chaser (remove/re-add the effect after a
 shader edit); same live mtime-reload for the screensetup XML.
+
+## Monitor status file (Phase D5)
+
+Writes `~/Documents/Resolume Arena/Preferences/ChaserStatus/Random-<pid>-<instance>.json`
+from `ProcessOpenGL` at most once a second and deletes it in the destructor,
+for the Sequence Editor's monitor. Dropdowns are reported as the labels
+Resolume shows. Fields: project, view, mode (`Auto`/`Manual`), envelope, slices, geometryFile, plus `stepIndex` = **running count of selections made** (it moves on every reshuffle or Next; there is no sequence step) and `selected` = size of the newest selection still fading (0 = wall dark). `selectionsMade` exists only for this.
+
+Rules (subfolder only, so Preferences' mtime moves at most once, on the
+first mkdir, and the Project dropdown is not re-listed; ≤1 write/s; atomic; locale-free numbers; never
+throws) and the verification: `../Chaser/CLAUDE.md` → "Monitor status files".
+`src/StatusWriter.h` is a byte-identical, header-only copy of Chaser's.
+
+**Release by default (Phase D5).** `CMakeLists.txt` sets `CMAKE_BUILD_TYPE` to
+`Release` when none is given; until then this bundle was built at `-O0`. See
+`../Chaser/CLAUDE.md` → "Builds are Release by default".
 
 ## Communication norms
 

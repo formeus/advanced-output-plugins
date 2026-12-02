@@ -6,6 +6,8 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <unordered_set>
 #include <vector>
 
 using namespace ffglex;
@@ -37,9 +39,14 @@ constexpr unsigned int PT_FADE_SPEED   = 10;
 constexpr unsigned int PT_ECHOES       = 11;
 constexpr unsigned int PT_SUSTAIN      = 12;
 constexpr unsigned int PT_RELEASE      = 13;
+// Right after Release because it replaces Sustain/Release when it isn't
+// Linear -- and since Release was last, no existing index moves.
+constexpr unsigned int PT_ENVELOPE     = 14;
 
 constexpr float kEchoesMin = 0.0f;
-constexpr float kEchoesMax = 32.0f;
+// FF_TYPE_STANDARD slider, fractional, range 0-8 -- see Chaser's ChaserPlugin.cpp
+// for why (FF_TYPE_INTEGER draws as an un-draggable -/+ stepper in Resolume).
+constexpr float kEchoesMax = 8.0f;
 
 constexpr float kBlastSpeedMin = 0.5f;// steps/sec while Blast is held
 constexpr float kBlastSpeedMax = 20.0f;
@@ -50,13 +57,19 @@ constexpr float kResetDelayMax = 10.0f;
 constexpr float kFadeDurationMin = 0.1f;
 constexpr float kFadeDurationMax = 4.0f;
 
-constexpr size_t kMaxSlices  = 256;
-constexpr size_t kHistoryCap = 40;// bounds memory/CPU over a long VJ set
+// Width of the SliceData texture, one column per slice. 1024 since Phase C
+// (was 256); same reasoning and GL_MAX_TEXTURE_SIZE headroom as Chaser's
+// kMaxSlices. Slices past it are dropped and logged, see ProcessOpenGL.
+constexpr size_t kMaxSlices  = 1024;
+// The step history is pruned by AGE every frame (anything older than the fade
+// window can never light a slice again), so this is only a backstop against a
+// pathological input. It used to be the real limit, at 40 -- and that cut
+// fades short: Blast at 20 steps/s with Echoes 8 and the slowest Fade Speed
+// keeps a 36 s window alive, i.e. ~720 live steps, and entry 41 onwards simply
+// vanished mid-fade. 4096 covers that longest window at over 100 steps a
+// second. Same fix as ../Random/ made for Manual Next.
+constexpr size_t kHistoryCap = 4096;
 
-float Normalize( float value, float lo, float hi )
-{
-	return ( value - lo ) / ( hi - lo );
-}
 float Denormalize( float t, float lo, float hi )
 {
 	return lo + t * ( hi - lo );
@@ -85,14 +98,79 @@ std::string LoadShaderFile( const char* filename )
 
 const char kGLSLVersion[] = "#version 410 core\n";
 
-bool IsSliceActiveInStep( const std::vector< std::vector< std::string > >& stepList, int step, const std::string& sliceName )
+// One step's slice names as a hash set, built once per sequence reparse
+// (BumperPlugin::RebuildStepSets) -- same reason as Chaser's: the gate loop
+// asks "is slice X in step N" for every slice against every history entry in
+// the fade window, and a linear string scan of each step cost milliseconds a
+// frame at 1024 slices.
+using StepNameSet = std::unordered_set< std::string >;
+
+bool StepContains( const std::vector< std::string >& names, const std::string& sliceName )
+{
+	return std::find( names.begin(), names.end(), sliceName ) != names.end();
+}
+bool StepContains( const StepNameSet& names, const std::string& sliceName )
+{
+	return names.count( sliceName ) != 0;
+}
+
+// Templated over the step type: the parsed name lists and the hash sets
+// answer through the same membership rule. Same as Chaser's.
+template< typename Step >
+bool IsSliceActiveInStep( const std::vector< Step >& stepList, int step, const std::string& sliceName )
 {
 	if( stepList.empty() || step < 0 || step >= static_cast< int >( stepList.size() ) )
 		return false;
-	for( const std::string& name : stepList[ step ] )
-		if( name == sliceName )
-			return true;
-	return false;
+	return StepContains( stepList[ static_cast< size_t >( step ) ], sliceName );
+}
+
+// Shoelace formula on the real (possibly rotated) quad -- never the bbox,
+// same rule as everywhere else this repo does point-in-slice work. Used to
+// order slices so a smaller one nested inside a bigger one (e.g. three
+// concentric squares) is checked -- and wins -- before the bigger one in
+// bumper.frag's first-match-wins loop. Same as Chaser's.
+float QuadArea( const SliceInfo& s )
+{
+	const float xs[ 4 ] = { s.x0, s.x1, s.x2, s.x3 };
+	const float ys[ 4 ] = { s.y0, s.y1, s.y2, s.y3 };
+	float       sum      = 0.0f;
+	for( int i = 0; i < 4; ++i )
+	{
+		const int next = ( i + 1 ) % 4;
+		sum += xs[ i ] * ys[ next ] - xs[ next ] * ys[ i ];
+	}
+	return std::fabs( sum ) * 0.5f;
+}
+
+// What the Sequence dropdown shows when the project has no authored
+// sequences. It means what it says: with nothing chosen every slice is lit,
+// so adding the effect to a project with no sequences yet masks the clip to
+// the wall instead of blacking it out. Same label and meaning as Chaser's.
+const char kNoSequenceLabel[] = "All Slices";
+
+// Entry 0 of the Envelope dropdown, always present: the Sustain/Release fade
+// exactly as before envelopes existed. Same as Chaser's.
+const char kLinearEnvelopeLabel[] = "Linear";
+
+// The gate of one hit, `age` seconds after it fired: fully lit through the
+// Echoes `hold`, then faded over one final `duration` (the Fade Speed step
+// duration). With no envelope that fade is Sustain/Release exactly as before;
+// with one it is the authored curve at t = 0..1 through that final duration,
+// and 0 after it. Same function as Chaser's (in steps there) -- keep them in
+// step. A free function so the test harness can drive it without GL.
+float HitGate( double age, double hold, double duration, float clampedSustain, float clampedRelease, const ChaserEnvelope* envelope )
+{
+	if( age < hold )
+		return 1.0f;// still inside the Echoes hold
+
+	const float t = static_cast< float >( ( age - hold ) / std::max( duration, 1e-5 ) );
+	if( envelope != nullptr )
+		return t < 1.0f ? SampleEnvelope( *envelope, t ) : 0.0f;
+	if( t < clampedSustain )
+		return 1.0f;
+	if( t < clampedRelease )
+		return 1.0f - ( t - clampedSustain ) / std::max( clampedRelease - clampedSustain, 1e-5f );
+	return 0.0f;
 }
 
 }// namespace
@@ -100,7 +178,7 @@ bool IsSliceActiveInStep( const std::vector< std::vector< std::string > >& stepL
 static CFFGLPluginInfo PluginInfo(
 	PluginFactory< BumperPlugin >,
 	"BUMP",                                                                              // Plugin unique ID (max 4 chars)
-	"Bumper",                                                                            // Plugin name
+	"Planet 6 Bumper",                                                                            // Plugin name (16 chars max, FFGL PluginInfoStruct)
 	2,                                                                                    // API major version
 	1,                                                                                    // API minor version
 	2,                                                                                    // Plugin major version
@@ -109,6 +187,31 @@ static CFFGLPluginInfo PluginInfo(
 	"Tap or blast through slice chase sequences by hand -- the percussive sibling of Chaser", // Description
 	"github.com/gregorkunc/resolume_plugin"                                              // About
 );
+
+// A parameter with SetParamRange speaks REAL units with the host in both
+// directions: Resolume shows the declared default, sends that same number to
+// SetFloatParameter and expects GetFloatParameter to hand it back -- it does
+// NOT send 0..1. Proven on the user's saved compositions, which store Echoes
+// as e.g. 1.18 (a normalised value never exceeds 1); the old
+// Normalize/Denormalize pair therefore made every dragged Echoes 8x too long.
+// Same pattern as Chaser's and ColorGrade's AddRangedParam; see the root
+// CLAUDE.md. Plain 0..1 sliders (Blast Speed, Reset Delay, Fade Speed) have no
+// SetParamRange, so they really are normalised and keep their Denormalize.
+void BumperPlugin::AddRangedParam( unsigned int index, const char* name, float defaultValue, float lo, float hi )
+{
+	SetParamInfo( index, name, FF_TYPE_STANDARD, defaultValue );
+
+	// CFFGLPluginManager::SetParamInfo clamps a FF_TYPE_STANDARD default into
+	// 0..1; writing defaultFloatVal afterwards is the SDK's own workaround.
+	if( defaultValue < 0.0f || defaultValue > 1.0f )
+	{
+		ParamInfo* info = FindParamInfo( index );
+		if( info != nullptr )
+			info->defaultFloatVal = defaultValue;
+	}
+
+	SetParamRange( index, lo, hi );
+}
 
 BumperPlugin::BumperPlugin()
 {
@@ -125,6 +228,11 @@ BumperPlugin::BumperPlugin()
 
 	SetParamInfo( PT_SCALING, "Scaling", FF_TYPE_OPTION, static_cast< float >( scaling ) );
 	SetParamElements( PT_SCALING, { "Mask", "Fill", "Stretch" }, { 0.0f, 1.0f, 2.0f }, false );
+	// Mask cuts the clip to the slices where it already is; Fill and Stretch
+	// re-project the WHOLE frame into every slice along its own axes (Fill
+	// keeps the aspect and crops, Stretch ignores it) -- all in the shader,
+	// see ScaledSample() there. Visible again since Phase D; it was hidden
+	// (never removed, so no index moved) while Fill/Stretch did nothing.
 
 	// The editor's built-in patterns, in their own dropdown so they don't
 	// bury the sequences the user authored. "Off" hands control back to
@@ -133,7 +241,7 @@ BumperPlugin::BumperPlugin()
 	SetParamElements( PT_PATTERN, { "Off" }, { 0.0f }, false );
 
 	SetParamInfo( PT_SEQUENCE, "Sequence", FF_TYPE_OPTION, static_cast< float >( sequenceIndex ) );
-	SetParamElements( PT_SEQUENCE, { "(none)" }, { 0.0f }, false );
+	SetParamElements( PT_SEQUENCE, { kNoSequenceLabel }, { 0.0f }, false );
 
 	// Momentary buttons -- FF_TYPE_EVENT, mirroring the SDK's own pattern in
 	// vendor/ffgl/source/plugins/Events/FFGLEvents.cpp:47,72-75.
@@ -146,11 +254,15 @@ BumperPlugin::BumperPlugin()
 	SetParamInfo( PT_RESET_DELAY, "Reset Delay", FF_TYPE_STANDARD, resetDelayParam );
 	SetParamInfo( PT_FADE_SPEED, "Fade Speed", FF_TYPE_STANDARD, fadeSpeed );
 
-	SetParamInfo( PT_ECHOES, "Echoes", FF_TYPE_INTEGER, Normalize( static_cast< float >( echoes ), kEchoesMin, kEchoesMax ) );
-	SetParamRange( PT_ECHOES, kEchoesMin, kEchoesMax );
+	AddRangedParam( PT_ECHOES, "Echoes", echoes, kEchoesMin, kEchoesMax );
 
 	SetParamInfo( PT_SUSTAIN, "Sustain", FF_TYPE_STANDARD, sustain );
 	SetParamInfo( PT_RELEASE, "Release", FF_TYPE_STANDARD, release );
+
+	// The fade's shape: "Linear" is Sustain/Release, the rest are curves
+	// authored in the editor, repopulated at runtime -- same as Chaser.
+	SetParamInfo( PT_ENVELOPE, "Envelope", FF_TYPE_OPTION, static_cast< float >( envelopeIndex ) );
+	SetParamElements( PT_ENVELOPE, { kLinearEnvelopeLabel }, { 0.0f }, false );
 
 	// Load both files now rather than on first render -- see
 	// ../Chaser/src/ChaserPlugin.cpp for the bug this avoids.
@@ -158,6 +270,8 @@ BumperPlugin::BumperPlugin()
 	ReloadSequenceFileIfChanged();
 
 	FFGLLog::LogToHost( "Created Bumper effect" );
+
+	status.Begin( "Bumper" );
 }
 
 BumperPlugin::~BumperPlugin()
@@ -287,6 +401,23 @@ void BumperPlugin::ReloadScreensetupIfChanged()
 	xmlCheckedOnce      = true;
 }
 
+// cachedStepSets[ i ][ k ] = step k of cachedSequences[ i ] as a hash set.
+// Rebuilt on every reparse and on the clear, so it always matches
+// cachedSequences.
+void BumperPlugin::RebuildStepSets()
+{
+	cachedStepSets.clear();
+	cachedStepSets.reserve( cachedSequences.size() );
+	for( const ChaserSequence& sequence : cachedSequences )
+	{
+		std::vector< StepNameSet > steps;
+		steps.reserve( sequence.steps.size() );
+		for( const std::vector< std::string >& names : sequence.steps )
+			steps.emplace_back( names.begin(), names.end() );
+		cachedStepSets.push_back( std::move( steps ) );
+	}
+}
+
 void BumperPlugin::ReloadSequenceFileIfChanged()
 {
 	// Before resolving the path: the Project dropdown decides which file
@@ -304,21 +435,29 @@ void BumperPlugin::ReloadSequenceFileIfChanged()
 
 	if( fileReadable && needsReparse )
 	{
-		if( !ParseSequenceFile( resolvedPath, cachedSequences, hiddenSliceNames ) )
+		if( !ParseSequenceFile( resolvedPath, cachedSequences, hiddenSliceNames, nullptr, &cachedEnvelopes ) )
 		{
 			cachedSequences.clear();
 			hiddenSliceNames.clear();
+			cachedEnvelopes.clear();
 		}
 		lastSequenceMTime = currentMTime;
-		FFGLLog::LogToHost( ( "Bumper: loaded " + std::to_string( cachedSequences.size() ) + " sequence(s) from " + resolvedPath ).c_str() );
+		RebuildStepSets();
+		FFGLLog::LogToHost( ( "Bumper: loaded " + std::to_string( cachedSequences.size() ) + " sequence(s), " +
+		                      std::to_string( cachedEnvelopes.size() ) + " envelope(s) from " + resolvedPath )
+		                        .c_str() );
 		UpdateSequenceDropdownIfChanged();
+		UpdateEnvelopeDropdownIfChanged();
 	}
 	else if( !fileReadable && ( lastSequenceReadable || !sequenceCheckedOnce ) )
 	{
 		cachedSequences.clear();
 		hiddenSliceNames.clear();
+		cachedEnvelopes.clear();
+		RebuildStepSets();
 		FFGLLog::LogToHost( ( "Bumper: sequence file NOT readable: " + resolvedPath ).c_str() );
 		UpdateSequenceDropdownIfChanged();
+		UpdateEnvelopeDropdownIfChanged();
 	}
 
 	lastResolvedSequencePath = resolvedPath;
@@ -351,8 +490,16 @@ void BumperPlugin::UpdateSequenceDropdownIfChanged()
 		}
 	}
 
+	// A list holding only its placeholder is what a missing, half-written or
+	// unparseable file looks like as well as a genuinely empty project. Neither
+	// case may overwrite the remembered selection, or one bad read would
+	// permanently reset Sequence/Pattern to the first entry even after the
+	// file comes back.
+	const bool haveUserSequences = !userNames.empty();
+	const bool havePatterns      = !patternNames.empty();
+
 	if( userNames.empty() )
-		userNames.push_back( "(none)" );
+		userNames.push_back( kNoSequenceLabel );
 	patternNames.insert( patternNames.begin(), "Off" );
 
 	if( userNames != lastDropdownNames )
@@ -372,8 +519,9 @@ void BumperPlugin::UpdateSequenceDropdownIfChanged()
 				break;
 			}
 		}
-		sequenceIndex            = newIndex;
-		lastSelectedSequenceName = userNames[ static_cast< size_t >( newIndex ) ];
+		sequenceIndex = newIndex;
+		if( haveUserSequences )
+			lastSelectedSequenceName = userNames[ static_cast< size_t >( newIndex ) ];
 	}
 
 	if( patternNames != lastPatternDropdownNames )
@@ -393,9 +541,67 @@ void BumperPlugin::UpdateSequenceDropdownIfChanged()
 				break;
 			}
 		}
-		patternIndex            = newIndex;
-		lastSelectedPatternName = patternNames[ static_cast< size_t >( newIndex ) ];
+		patternIndex = newIndex;
+		if( havePatterns )
+			lastSelectedPatternName = patternNames[ static_cast< size_t >( newIndex ) ];
 	}
+}
+
+// Same as Chaser's: "Linear" first, then the file's curves in file order,
+// pinned by NAME, and a placeholder-only list never overwrites the
+// remembered curve.
+void BumperPlugin::UpdateEnvelopeDropdownIfChanged()
+{
+	std::vector< std::string > names;
+	names.push_back( kLinearEnvelopeLabel );
+	for( const ChaserEnvelope& envelope : cachedEnvelopes )
+		names.push_back( envelope.name );
+	const bool haveEnvelopes = names.size() > 1;
+
+	if( names != lastEnvelopeDropdownNames )
+	{
+		std::vector< float > values( names.size() );
+		for( size_t i = 0; i < names.size(); ++i )
+			values[ i ] = static_cast< float >( i );
+		SetParamElements( PT_ENVELOPE, names, values, true );
+		lastEnvelopeDropdownNames = names;
+
+		// Searched from 1 so a curve named "Linear" still resolves to itself.
+		int newIndex = 0;
+		if( !lastSelectedEnvelopeName.empty() )
+		{
+			for( size_t i = 1; i < names.size(); ++i )
+			{
+				if( names[ i ] == lastSelectedEnvelopeName )
+				{
+					newIndex = static_cast< int >( i );
+					break;
+				}
+			}
+		}
+		envelopeIndex = newIndex;
+		if( haveEnvelopes )
+			lastSelectedEnvelopeName = newIndex > 0 ? names[ static_cast< size_t >( newIndex ) ] : std::string();
+	}
+
+	UpdateFadeParamVisibility();
+}
+
+// Sustain/Release are hidden while a curve is selected (they do nothing then)
+// and shown on Linear. Safe from inside a setter: SetParamVisibility only
+// flags a pending host event. See Chaser's for the full reasoning.
+void BumperPlugin::UpdateFadeParamVisibility()
+{
+	const bool linear = SelectedEnvelope() == nullptr;
+	SetParamVisibility( PT_SUSTAIN, linear, true );
+	SetParamVisibility( PT_RELEASE, linear, true );
+}
+
+const ChaserEnvelope* BumperPlugin::SelectedEnvelope() const
+{
+	if( envelopeIndex > 0 && static_cast< size_t >( envelopeIndex - 1 ) < cachedEnvelopes.size() )
+		return &cachedEnvelopes[ static_cast< size_t >( envelopeIndex - 1 ) ];
+	return nullptr;
 }
 
 FFResult BumperPlugin::InitGL( const FFGLViewportStruct* vp )
@@ -435,6 +641,7 @@ FFResult BumperPlugin::InitGL( const FFGLViewportStruct* vp )
 
 FFResult BumperPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 {
+	std::lock_guard< std::recursive_mutex > stateLock( stateMutex );
 	ReloadScreensetupIfChanged();
 	ReloadSequenceFileIfChanged();
 
@@ -444,31 +651,70 @@ FFResult BumperPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	const FFGLTextureStruct& inputTexture = *pGL->inputTextures[ 0 ];
 
 	// Slices hidden in the editor are filtered out entirely, which removes
-	// them from the shader's hit test as well as from the sequence.
-	std::vector< const SliceInfo* > visibleSlices;
-	visibleSlices.reserve( allSlicesFromFile.size() );
+	// them from the shader's hit test as well as from the sequence. The rest
+	// are sorted smallest-quad-first because bumper.frag's per-pixel test is
+	// first-match-wins: a slice nested inside a bigger one (e.g. three
+	// concentric squares) must be checked, and win, before the bigger one
+	// that contains it, or the nested slice's own gate is never reachable.
+	// Same as Chaser. Safe to reorder: nothing here is keyed by slot index
+	// across frames -- stepHistory holds step indices and every gate is
+	// recomputed from the slice NAME each frame.
+	// Hidden names go through a hash set and each area is computed once --
+	// both were per-frame costs that only showed at 1024 slices. Same as
+	// Chaser's.
+	const std::unordered_set< std::string_view > hidden( hiddenSliceNames.begin(), hiddenSliceNames.end() );
+	std::vector< std::pair< float, const SliceInfo* > > byArea;
+	byArea.reserve( allSlicesFromFile.size() );
 	for( const SliceInfo& s : allSlicesFromFile )
 	{
-		if( std::find( hiddenSliceNames.begin(), hiddenSliceNames.end(), s.sliceName ) == hiddenSliceNames.end() )
-			visibleSlices.push_back( &s );
+		if( hidden.count( s.sliceName ) == 0 )
+			byArea.emplace_back( QuadArea( s ), &s );
 	}
-	if( visibleSlices.size() > kMaxSlices )
-		visibleSlices.resize( kMaxSlices );
+	// Past the texture's width the rest are dropped in file order, and said
+	// so once per distinct count -- a silent cut looks like a parser bug.
+	if( byArea.size() > kMaxSlices )
+	{
+		if( lastTruncatedFrom != byArea.size() )
+		{
+			lastTruncatedFrom = byArea.size();
+			FFGLLog::LogToHost( ( "Bumper: " + std::to_string( byArea.size() ) + " visible slices, only the first " +
+			                      std::to_string( kMaxSlices ) + " (file order) are drawn -- the rest are dropped" )
+			                        .c_str() );
+		}
+		byArea.resize( kMaxSlices );
+	}
+	else
+	{
+		lastTruncatedFrom = 0;
+	}
+	std::stable_sort( byArea.begin(), byArea.end(),
+	                   []( const auto& a, const auto& b ) { return a.first < b.first; } );
+	std::vector< const SliceInfo* > visibleSlices;
+	visibleSlices.reserve( byArea.size() );
+	for( const auto& entry : byArea )
+		visibleSlices.push_back( entry.second );
 
 	const int totalSlots = static_cast< int >( visibleSlices.size() );
 
 	// Pattern wins whenever it isn't Off -- the only interaction between the
 	// two dropdowns.
 	const ChaserSequence* chosen = nullptr;
+	size_t                chosenSlot = 0;// index into cachedSequences / cachedStepSets
 	if( patternIndex > 0 && static_cast< size_t >( patternIndex - 1 ) < patternSequenceIndices.size() )
 	{
-		chosen = &cachedSequences[ patternSequenceIndices[ static_cast< size_t >( patternIndex - 1 ) ] ];
+		chosenSlot = patternSequenceIndices[ static_cast< size_t >( patternIndex - 1 ) ];
+		chosen     = &cachedSequences[ chosenSlot ];
 	}
 	else if( !userSequenceIndices.empty() )
 	{
 		int clampedIndex = std::min( std::max( sequenceIndex, 0 ), static_cast< int >( userSequenceIndices.size() ) - 1 );
-		chosen           = &cachedSequences[ userSequenceIndices[ static_cast< size_t >( clampedIndex ) ] ];
+		chosenSlot       = userSequenceIndices[ static_cast< size_t >( clampedIndex ) ];
+		chosen           = &cachedSequences[ chosenSlot ];
 	}
+	// The same steps as hash sets; the size check only guards against the
+	// two caches ever drifting apart.
+	const std::vector< StepNameSet >* chosenSets =
+	    ( chosen && chosenSlot < cachedStepSets.size() ) ? &cachedStepSets[ chosenSlot ] : nullptr;
 	const int effectiveStepCount = chosen ? std::max( 1, static_cast< int >( chosen->steps.size() ) ) : 1;
 
 	// ---- Transport: Auto Reset + Blast auto-advance. Next/Previous fire
@@ -499,49 +745,93 @@ FFResult BumperPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		}
 	}
 
+	// The Sequence Editor's monitor, at most once a second. No "step": there
+	// is no Step parameter here, the position is the transport's own.
+	if( status.Due() )
+	{
+		status.Add( "project", selectedProjectName );
+		status.Add( "sequence", StatusWriter::Pick( lastDropdownNames, sequenceIndex ) );
+		status.Add( "pattern", StatusWriter::Pick( lastPatternDropdownNames, patternIndex ) );
+		status.Add( "envelope", StatusWriter::Pick( lastEnvelopeDropdownNames, envelopeIndex ) );
+		status.Add( "stepIndex", chosen ? FloorModInt( currentStepIndex, effectiveStepCount ) : 0 );
+		status.Add( "stepCount", chosen ? effectiveStepCount : 0 );
+		status.Add( "slices", totalSlots );
+		status.Add( "geometryFile", lastGeometryPath );
+		status.Commit();
+	}
+
 	// ---- Fade Speed -> envelope duration; same Sustain/Release curve as
 	// Chaser but driven by real elapsed time from stepHistory, since there
 	// is no continuous Step parameter here. ----
 	// Echoes HOLDS a hit fully visible for that many extra step-durations,
 	// and only then does Sustain/Release fade it out over one final
 	// step-duration -- same semantics as Chaser (see ChaserPlugin.cpp for
-	// why stretching one envelope across the whole window is wrong).
+	// why stretching one envelope across the whole window is wrong). A
+	// selected Envelope replaces only that final fade, mapping its progress
+	// 0..1 through the curve; the hold before it is unchanged (see HitGate).
 	const double fadeStepDurationSeconds = Denormalize( 1.0f - fadeSpeed, kFadeDurationMin, kFadeDurationMax );
-	const double holdSeconds             = fadeStepDurationSeconds * std::max( 0, echoes );
+	const double holdSeconds             = fadeStepDurationSeconds * std::max( 0.0f, echoes );
 	const double envelopeWindowSeconds   = holdSeconds + fadeStepDurationSeconds;
 	const float  clampedSustain          = std::min( std::max( sustain, 0.0f ), 1.0f );
 	const float  clampedRelease          = std::max( clampedSustain, std::min( std::max( release, 0.0f ), 1.0f ) );
+	const ChaserEnvelope* envelope       = SelectedEnvelope();// nullptr = Linear
+
+	// Steps past the window can never light anything again: drop them, so the
+	// history is bounded by time rather than by a count that a fast Blast or a
+	// hammered Next could overrun (see kHistoryCap). Most-recent-first, so the
+	// expired ones are all at the back. Corollary, as in Random: shortening
+	// the window (Fade Speed up, Echoes down) and lengthening it again does not
+	// bring back steps that fell out in between.
+	while( !stepHistory.empty() &&
+	       std::chrono::duration< double >( now - stepHistory.back().second ).count() > envelopeWindowSeconds )
+		stepHistory.pop_back();
+
+	// Only the NEWEST entry for each distinct (wrapped) step can ever be the
+	// hit: a slice in step s matches s's newest entry before any older one.
+	// So the per-slice walk below runs over at most one entry per sequence
+	// step, not over every live entry -- which matters now that the history is
+	// no longer capped at 40. Measured at 1024 slices with 720 live steps and a
+	// one-slice-per-step chase (so ~1000 slices are in no step and walk every
+	// entry): 61 ms a frame for the whole-history walk as the plugin is built
+	// today (no optimisation flags; 2.9 ms at -O2), 1.2 ms deduplicated
+	// (0.07 ms). Same answer as walking the whole history -- the scratch test
+	// checks it against the old walk over 150 random histories.
+	std::vector< std::pair< int, double > > liveSteps;// (wrapped step, age), most-recent-first
+	if( chosen )
+	{
+		std::vector< char > seen( static_cast< size_t >( effectiveStepCount ), 0 );
+		for( const auto& [ histStep, histTime ] : stepHistory )
+		{
+			const int stepToCheck = FloorModInt( histStep, effectiveStepCount );
+			if( seen[ static_cast< size_t >( stepToCheck ) ] )
+				continue;
+			seen[ static_cast< size_t >( stepToCheck ) ] = 1;
+			liveSteps.emplace_back( stepToCheck, std::chrono::duration< double >( now - histTime ).count() );
+			if( liveSteps.size() == static_cast< size_t >( effectiveStepCount ) )
+				break;// every step already has its newest entry
+		}
+	}
 
 	std::vector< float > sliceOpacity( static_cast< size_t >( totalSlots ), 0.0f );
 	for( int i = 0; i < totalSlots; ++i )
 	{
 		const std::string& sliceName = visibleSlices[ static_cast< size_t >( i ) ]->sliceName;
 
-		float gate = 0.0f;
+		// No sequence at all ("All Slices") lights every slice: the effect is
+		// then a plain wall mask, never a black wall. Only then -- with a
+		// sequence chosen the wall stays black until the first Next, which is
+		// the percussive point of Bumper.
+		float gate = chosen ? 0.0f : 1.0f;
 		if( chosen )
 		{
-			for( const auto& [ histStep, histTime ] : stepHistory )
+			for( const auto& [ stepToCheck, age ] : liveSteps )
 			{
-				const double age = std::chrono::duration< double >( now - histTime ).count();
-				if( age > envelopeWindowSeconds )
-					break;// most-recent-first, so age only grows from here
-				if( !IsSliceActiveInStep( chosen->steps, FloorModInt( histStep, effectiveStepCount ), sliceName ) )
+				const bool active = chosenSets ? IsSliceActiveInStep( *chosenSets, stepToCheck, sliceName )
+				                               : IsSliceActiveInStep( chosen->steps, stepToCheck, sliceName );
+				if( !active )
 					continue;
 
-				if( age < holdSeconds )
-				{
-					gate = 1.0f;// still inside the Echoes hold
-				}
-				else
-				{
-					const float t = static_cast< float >( ( age - holdSeconds ) / std::max( fadeStepDurationSeconds, 1e-5 ) );
-					if( t < clampedSustain )
-						gate = 1.0f;
-					else if( t < clampedRelease )
-						gate = 1.0f - ( t - clampedSustain ) / std::max( clampedRelease - clampedSustain, 1e-5f );
-					else
-						gate = 0.0f;
-				}
+				gate = HitGate( age, holdSeconds, fadeStepDurationSeconds, clampedSustain, clampedRelease, envelope );
 				break;// most recent matching hit wins
 			}
 		}
@@ -594,6 +884,7 @@ FFResult BumperPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	shader.Set( "MaxUV", maxUV.s, maxUV.t );
 	shader.Set( "CanvasSizePx", static_cast< float >( currentViewport.width ), static_cast< float >( currentViewport.height ) );
 	shader.Set( "SliceCount", totalSlots );
+	shader.Set( "Scaling", std::min( std::max( scaling, 0 ), 2 ) );
 
 	quad.Draw();
 
@@ -620,17 +911,33 @@ FFResult BumperPlugin::DeInitGL()
 
 FFResult BumperPlugin::SetFloatParameter( unsigned int dwIndex, float value )
 {
+	std::lock_guard< std::recursive_mutex > stateLock( stateMutex );
 	switch( dwIndex )
 	{
 	case PT_PROJECT:
+	{
 		projectIndex = RoundToInt( value );
 		// The NAME is what's kept: the index is only a position in a list the
 		// editor can reorder under us, so storing it alone would silently
 		// repoint the instance at a different wall.
+		const std::string previousProjectName = selectedProjectName;
 		selectedProjectName.clear();
 		if( projectIndex > 0 && static_cast< size_t >( projectIndex - 1 ) < lastProjectNames.size() )
 			selectedProjectName = lastProjectNames[ static_cast< size_t >( projectIndex - 1 ) ];
+
+		// Load the new project's file NOW, not on the next frame. Resolume
+		// restores a saved composition by calling the setters in index order,
+		// and Project (0) comes before Pattern and Sequence. Waiting for
+		// ProcessOpenGL meant Sequence's saved index was resolved against the
+		// *Active* project's list, its name was then missing from the real
+		// project's list, and every reload fell back to the first sequence.
+		// It is only file I/O, no GL. Gated on an actual change, which also
+		// stops the call UpdateProjectDropdownIfChanged makes back into here
+		// from recursing.
+		if( selectedProjectName != previousProjectName )
+			ReloadSequenceFileIfChanged();
 		break;
+	}
 	case PT_SCALING:
 		scaling = RoundToInt( value );
 		break;
@@ -677,13 +984,21 @@ FFResult BumperPlugin::SetFloatParameter( unsigned int dwIndex, float value )
 		fadeSpeed = value;
 		break;
 	case PT_ECHOES:
-		echoes = std::max( 0, RoundToInt( Denormalize( value, kEchoesMin, kEchoesMax ) ) );
+		echoes = std::min( std::max( value, kEchoesMin ), kEchoesMax );
 		break;
 	case PT_SUSTAIN:
 		sustain = value;
 		break;
 	case PT_RELEASE:
 		release = value;
+		break;
+	case PT_ENVELOPE:
+		envelopeIndex = RoundToInt( value );
+		// Remember the NAME, but only from a real list: picking from a
+		// placeholder-only "Linear" must not forget the instance's curve.
+		if( lastEnvelopeDropdownNames.size() > 1 && envelopeIndex >= 0 && envelopeIndex < static_cast< int >( lastEnvelopeDropdownNames.size() ) )
+			lastSelectedEnvelopeName = envelopeIndex > 0 ? lastEnvelopeDropdownNames[ static_cast< size_t >( envelopeIndex ) ] : std::string();
+		UpdateFadeParamVisibility();
 		break;
 	default:
 	{
@@ -726,11 +1041,13 @@ float BumperPlugin::GetFloatParameter( unsigned int index )
 	case PT_FADE_SPEED:
 		return fadeSpeed;
 	case PT_ECHOES:
-		return Normalize( static_cast< float >( echoes ), kEchoesMin, kEchoesMax );
+		return echoes;
 	case PT_SUSTAIN:
 		return sustain;
 	case PT_RELEASE:
 		return release;
+	case PT_ENVELOPE:
+		return static_cast< float >( envelopeIndex );
 	}
 
 	return 0.0f;

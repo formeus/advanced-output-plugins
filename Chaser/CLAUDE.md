@@ -69,8 +69,9 @@ externally driven" below for why that's no longer needed.
      `Width`, `Random Seed`, `Custom Pattern`), plus `Screen Filter`,
      `Sort Direction`, `On Opacity`, `Off Opacity`. The complete visible
      set is now exactly `Project, Scaling, Pattern, Sequence, Step, Echoes,
-     Sustain, Release` — Blend Mode and Opacity come from Resolume itself.
-     (`Pattern` and `Project` were both added later; see their own sections.)
+     Sustain, Release, Envelope` — Blend Mode and Opacity come from Resolume
+     itself. (`Pattern`, `Project` and `Envelope` were all added later; see
+     their own sections.)
      Chaser is
      now purely a player for sequences authored in the editor app, which is
      what the real product is ("a basic player for the chases you've
@@ -79,7 +80,9 @@ externally driven" below for why that's no longer needed.
      sort was dropped too.
    Filtering to a subset of slices is the one capability this lost; the
    real product does it with app-authored named "Views", which is the
-   correct way to bring it back — ask before building it.
+   correct way to bring it back. **Built in Phase B — for `Random` only**
+   (see "Envelope and View" below); Chaser and Bumper play sequences, which
+   already say which slices light.
 
 ## What it does
 
@@ -151,11 +154,13 @@ handful of steps on a real ~80-slice wall, and the user explicitly asked for
 - Fully decoupled from the FFGL plugin at runtime: no socket/IPC, the
   plugin only ever reads the JSON file from disk and works fine whether the
   server is running or not.
-- Deliberately **not** included (real product has these, this doesn't):
-  Factory (auto grid-generator), Envelopes (bezier fade curves), Views
-  (slice subsets), Fill/Stretch scaling modes (this only implements "Mask" —
-  gate already-positioned content, never re-project the whole clip into each
-  slice's own rect).
+- **Fill/Stretch scaling used to be on that list** and exists since Phase D
+  — but entirely in the plugins' shaders, not here: the editor has nothing to
+  do with how a clip is mapped into a slice. See "Scaling: Mask / Fill /
+  Stretch (Phase D)" below.
+- **Factory, Envelopes and Views used to be on that list too** and are built
+  since Phase B: the plugin side is "Envelope and View" below, the editor side
+  "Editor: Phase B" at the end of this file.
 - **Pixelmap export and lasso multi-select used to be on that list and are
   now built** — see "Pixelmap mode" below. They live entirely in the editor;
   no FFGL code was involved.
@@ -167,13 +172,15 @@ Both live next to `AdvancedOutput.xml`. The second is **derived** from the
 first on every save and is the only one any C++ ever reads.
 
 ```
-ChaserProjects.json          ChaserSequences.json  (unchanged shape)
+ChaserProjects.json          ChaserSequences.json  (old shape + 2 optional keys)
 { activeProject, projects:[  { sequences: [
   { name,                        {name, steps, generated:true} x8,  <- always first
     slices:[...snapshot...],     {name, steps} ...                  <- yours
     capturedAt, capturedMtime,  ],
-    sequences:[...yours...],    hiddenSlices:[...] }
-    hiddenSlices:[...] } ] }
+    sequences:[...yours...],    hiddenSlices:[...],
+    hiddenSlices:[...],         views:[...],       <- Phase B
+    views:[...] } ],            envelopes:[...] }  <- Phase B (merged in by server.py)
+  envelopes:[...] }   <- Phase B, global
 ```
 
 **No FFGL code changed for any of this, and none needs to.**
@@ -292,7 +299,8 @@ The threshold isn't documented anywhere, and the 4–7 range is precisely where
 the row becomes unreadable slivers. Reported by the user with a screenshot.
 
 The fix is not to fight the layout but to keep the list short: each project has
-an **`exposeToPlugins`** flag (the "In plugins" tick in the project toolbar),
+an **`exposeToPlugins`** flag (the "Offer in the plugins' Project list" tick
+in the editor's `⋯` project menu),
 and only ticked projects get a `ChaserSequences - <name>.json`. An archive of
 finished walls no longer clutters the panel, and the tick is fully reversible —
 unticking deletes only the derived file, never the project.
@@ -304,9 +312,11 @@ unticking deletes only the derived file, never the project.
   `Active (editor)`. That is why `write_per_project_sequences()` takes a
   separate `healthy` flag instead of treating "empty list" as "something broke"
   — the two look identical on the wire and mean opposite things.
-- The project dropdown in the editor prefixes each entry with `◉`/`○`, reusing
-  the slice list's visibility language, so the state of every project is
-  visible without opening each one.
+- The project dropdown in the editor marks every project that is *not* offered
+  with `(not in plugins)`, so the state of every project is visible without
+  opening each one. (It used to prefix `◉`/`○`; a native `<option>` can't hold
+  a pictogram and the glyphs meant nothing until you knew the code.) The tick
+  itself lives in the `⋯` project menu as *Offer in the plugins' Project list*.
 
 Alternatives considered and rejected: folding the project into the `Sequence`
 dropdown with `AddElementSeparator()` groups (real SDK feature, but it makes
@@ -447,8 +457,10 @@ anchors via `resolveStepFromAnchors()`: closest anchor→slice pairs first, and
 unique *within a step*, so a 3-slice step can never collapse into a 1-slice one.
 
 Refresh runs `layoutPositionsMoved()` (>0.005 normalised, on slices present in
-both layouts) and offers the remap; the `⟳` button in the Sequences sidebar
-runs it on demand. A sequence with no `anchors` (authored before this existed)
+both layouts) and offers the remap; *Remap to current positions…* in the
+Sequences sidebar's `⋯` menu (`#remapBtn`, a `⟳` text button until Phase C/D)
+runs it on demand. The same anchors also carry a sequence onto *another* wall
+-- see "Import" under "Editor: Phases C and D". A sequence with no `anchors` (authored before this existed)
 keeps its steps and simply adopts the current layout, so it follows from then
 on — its original positions are genuinely unrecoverable.
 
@@ -516,6 +528,259 @@ Details that matter:
 - Applied to **Chaser and Bumper**. `Random` has no sequence concept — it
   only reads `hiddenSlices` — but its verbatim copy of
   `SequenceFileParser.{h,cpp}` was synced anyway to keep the three identical.
+
+## Envelope and View (Phase B, plugin side)
+
+The derived plugin file (`ChaserSequences.json` and every
+`ChaserSequences - <name>.json`) gained two optional top-level keys, written by
+the editor and absent in older files:
+
+```
+"views":     [ { "name": "Krila",  "slices":  ["Slice 1", ...] }, ... ]  // slices VISIBLE in that view
+"envelopes": [ { "name": "Udarec", "samples": [256 floats, 0..1] }, ... ] // opacity at k/255 through the step
+```
+
+All three copies of `SequenceFileParser` (Chaser/Bumper/Random) parse both,
+into `ChaserView` / `ChaserEnvelope`, through two optional out-pointers on
+`ParseSequenceFile` (the old 3-argument call still compiles). Rules, all
+covered by the scratch test (`scratchpad/phaseB_plugin/run_tests.sh`):
+
+- **A malformed ENTRY is skipped, not fatal** — no/empty/non-string name, a
+  view without a `slices` array, an envelope with < 2 samples or any
+  non-numeric sample, or a repeated name (the dropdowns pin by name, so a
+  duplicate could never be selected). Non-string slice names inside a view are
+  dropped one by one. Only broken JSON *syntax* still fails the whole file,
+  because that is what a half-written file looks like. Views/envelopes are
+  handed over only on success.
+- Samples are clamped to 0..1 and **any count ≥ 2** is accepted:
+  `SampleEnvelope()` interpolates linearly between whatever is there, so the
+  plugins never depend on the editor's 256.
+- Numbers are parsed by a hand-written, **locale-independent** reader, not
+  `strtod`: a host that called `setlocale()` with a comma locale would read
+  `0.5` as `0`.
+
+### Envelope (Chaser, Bumper, Random)
+
+`FF_TYPE_OPTION`, **right after Release** — Release was the last parameter in
+all three, so no index moved (Chaser 8, Bumper 14, Random 8 after View).
+Entry 0 is **`Linear`** = the Sustain/Release fade exactly as before, so every
+saved composition plays unchanged. Entries 1..N are the file's curves in file
+order, rebuilt with `SetParamElements(raiseEvent=true)` and pinned by **name**,
+with the same placeholder rule as Sequence/Pattern (a list holding only
+`Linear` never overwrites the remembered curve; the setter only records a name
+from a real list).
+
+- **Only the final step's fade is replaced.** Echoes still holds the hit at 1
+  for its `hold`; then `gate = SampleEnvelope( t )`, `t` 0..1 through the one
+  final step (Chaser: steps; Bumper: Fade Speed duration; Random: reshuffle
+  interval). Past that step the gate is **0** even if the curve doesn't end at
+  0 — the same place Linear always reached 0.
+- That logic is one free function, **`HitGate()`**, identical in all three
+  `.cpp` files (Chaser's in steps, the others in seconds); Chaser's look-back
+  loop is `SliceGateAtStep()`. Both were lifted out of `ProcessOpenGL`
+  unchanged so they can be tested without GL; the test proves Linear output is
+  **bit-identical** to the old inline code over a large grid. Keep them in
+  step with each other and with the editor's `previewGate()`.
+- **Sustain and Release are hidden while a curve is selected**
+  (`SetParamVisibility(…, raiseEvent=true)`), shown again on Linear. Keyed on
+  what actually plays (`SelectedEnvelope()`), so a selection that doesn't
+  resolve (missing file, deleted curve) shows the controls really in effect.
+  Safe from inside a setter, including the default push `instantiateGL` makes
+  before `InitGL`: `SetParamVisibility` only sets a pending-event flag
+  (`FFGLPluginManager.cpp`), no GL and no host call, and raises nothing when
+  the state didn't change. *Not yet confirmed in Resolume* that the panel
+  hides them live — if it doesn't, the values still do nothing under an
+  envelope, so the fallback is simply to leave them visible.
+
+### View (Random; Sampler has the same one)
+
+`FF_TYPE_OPTION` at **index 1, right after Project** (it narrows the wall you
+just picked), which shifted every later Random index by one — the user's call,
+same trade as Project and Pattern. Entry 0 **`All`** = every slice minus
+`hiddenSlices`, the old behaviour. A custom view **replaces** the hidden
+filter rather than adding to it: its `slices` list is already the set the
+editor shows in that view, and `hiddenSlices` belongs to the implicit All.
+Slices outside the view are dropped exactly like hidden ones — never picked
+by the shuffle, and out of the hit test, so a slice underneath one the view
+leaves out becomes reachable. `Max Slices`' `totalSlots/2` cap follows the
+view's size.
+
+A view that matches **none** of the loaded slices (empty, renamed, authored
+for another wall) **draws black** since Phase C. It used to leave zero slices,
+and the shader's deliberate "nothing loaded" fallback then passed the clip
+through unmasked — i.e. picking an empty view mid-show flashed the whole clip
+onto the wall. That was originally kept on the reasoning that blacking out
+"would need a new shader uniform"; it doesn't: the plugin uploads one
+never-hit column (opacity 0) and sets `SliceCount 1`, so every pixel takes the
+ordinary "outside every slice" path. No shader change, so nothing to
+remove/re-add. Outliner/Tiler/Sampler do the same with an inside-out bounding
+box. `All` with zero slices loaded still passes through. Logged once per view
+(`Random: view '…' matches none of the loaded slices; nothing is drawn`).
+
+Random's **Project setter now reloads the file inside the setter**, like
+Chaser's always has: Resolume restores setters in index order, and View (1)
+and Envelope must resolve against the restored project's lists, not the
+editor-active one's.
+
+## 1024 slices (Phase C)
+
+`kMaxSlices` is **1024** in every slice plugin (Chaser, Bumper, Random, Outliner, Tiler, Sampler, Wiper, Delayer and the blends);
+it was 256. It is the width of the `SliceData` texture, one column per slice:
+1024 × 3 RGBA32F = 48 KB, and GL 4.1 core guarantees `GL_MAX_TEXTURE_SIZE` ≥
+16384 (the M3 Pro reports 16384), so there is headroom both ways. Slices past
+the cap are dropped in file order — as before — but **now logged once per
+distinct count** (`Chaser: N visible slices, only the first 1024 (file order)
+are drawn`). The old silent cut looked exactly like a parser bug.
+
+### The per-frame CPU path had to change with it
+
+Measured on the real `ProcessOpenGL` at 1024 slices, Echoes 8, a 16-step
+sequence lighting the same half of the wall on every step (the worst case for
+a scan: the other half searches every step in the window and never matches):
+
+| | before | after |
+|---|---|---|
+| Chaser | 4.1 ms/frame | 0.2–0.3 ms |
+| Bumper (40 history entries live) | 20.3 ms/frame | 0.3 ms |
+| Random (360 Manual selections live) | 2.6 ms/frame | 0.3 ms |
+
+The cause was `IsSliceActiveInStep`'s linear string scan of each step, asked
+slices × window times a frame. Fix: **`cachedStepSets`** — every sequence's
+steps as `unordered_set<string>`, rebuilt by `RebuildStepSets()` on every
+reparse and on the clear when the file goes away, so it can never index a
+list it wasn't built from. `IsSliceActiveInStep` / `SliceGateAtStep` are
+templated over the step type, so the parsed lists (what the test harness
+feeds) and the sets (what the plugin plays) answer through **one** membership
+rule; the scratch test proves sets == lists bit for bit. The hidden filter
+became a per-frame `unordered_set<string_view>` and each quad's area is
+computed once for the smallest-first sort instead of twice per comparison.
+Random's equivalent is `SelectionGates()` (see `../Random/CLAUDE.md`).
+
+### The GPU hit test is the real limit at 1024 — not fixed
+
+`chaser.frag` (and the verbatim copies) test every slice per pixel until the
+first hit. That is linear in the slice count, and at 1024 slices tiling a
+1920×1080 composition it costs **~19 ms of GPU per frame** on the M3 Pro
+(80 slices: 1.8 ms, 256: 5.0 ms) — on its own enough to drop below 60 fps.
+Sampler's loop, which rejects on a bounding box first, is ~12.7 ms at 1024.
+A real fix is a coarse spatial grid (cells → candidate slices, built once per
+reparse, uploaded as a second texture) so each pixel tests a handful of
+slices instead of all of them. That is a shader + texture-layout change in
+every copy of the hit test (and Outliner/Tiler carry their own), so it was
+left as a decision rather than done in passing. Numbers:
+`scratchpad/phaseC1/bench/frame_bench*.txt`.
+
+## Scaling: Mask / Fill / Stretch (Phase D)
+
+Same three modes as the reference product, same meaning (its docs, §4.1 of
+the research notes): **Mask** "cuts holes" — the clip stays where it is on the
+canvas and the slices only gate it, which is all the plugin did before.
+**Fill** "shrinks your content to fill the whole slice, while maintaining the
+aspect ratio. It crops off any parts that fall outside the slice." **Stretch**
+is Fill without the aspect ratio: the whole frame squeezed into each slice.
+Identical in Chaser, Bumper and Random (`ScaledSample()` in each
+`shaders/*.frag`, verbatim copies; the C++ only uploads `uniform int Scaling`
+clamped to 0..2).
+
+### How it works
+
+- **The hit loop is unchanged.** It still finds the first containing slice
+  (smallest-first upload) and its gate; it now also remembers *which* slice.
+  Only after the loop, and only when `Scaling != 0`, is the colour replaced by
+  `ScaledSample( hit, pixelPos )`. So the gate, Echoes, envelopes and views
+  behave exactly as before — Fill/Stretch change *what* a lit slice shows,
+  never *whether* or *how brightly* it is lit — and one slice costs one solve
+  per pixel, not one per slice tested.
+- **Mask never enters the new code** and is verified byte-identical to the
+  pre-Phase-D build (Chaser, Bumper, every Random view, a half-faded gate).
+  Keep it that way; anything that shifts Mask by one LSB changes every show
+  the user has saved.
+- **Slice-local (u,v) by inverse bilinear**, copied from
+  `../Tiler/shaders/tiler.frag` (`InvBilinear`, including both of its traps —
+  the larger-component `den` divisor, which is a real division by zero for a
+  90° slice, and the `k2 ≈ 0` parallelogram branch, which is the *common*
+  path because a rotated `InputRect` is a parallelogram).
+- **u runs along the slice's own top edge, v down its own left edge.**
+  Resolume writes `InputRect` as the slice's own top-left, top-right,
+  bottom-right, bottom-left — checked in the user's real XML, where the
+  `orientation="1.5707…"` slices in `HalaTivoli.xml` start at the top-*right*
+  on screen. So a rotated slice gets the picture along its own axes, which is
+  exactly what lands upright on the panel it feeds. The winding is normalised
+  first (swap v1/v3 when the signed area is negative, `v0` kept) — without
+  it a quad written the other way round would silently transpose the picture.
+- **Fill = cover.** `visible = frameAspect > sliceAspect ? (sliceAspect /
+  frameAspect, 1) : (1, frameAspect / sliceAspect)`, then `local = 0.5 +
+  (local − 0.5) · visible`: the frame is scaled until it covers the slice in
+  both directions, centred, and the overflow cropped. `sliceAspect` comes from
+  the **mean lengths of opposite edges**, never the bounding box (a 30° slice's
+  bbox has a completely different aspect). `frameAspect` is `CanvasSizePx`'s:
+  Mask shows the input 1:1 on the canvas, so that is the shape the picture
+  really has.
+- **One Y flip, in exactly one place.** `local` is top-left based like
+  `InputRect`; the texture's `t` runs up, so the lookup is
+  `vec2( local.x, 1 − local.y ) · MaxUV`. This is the same top-left vs
+  bottom-left trap as `pixelPos` (root `CLAUDE.md`); dropping it shows every
+  slice's picture upside down, adding a second one undoes the first.
+- **`textureLod( …, 0 )`, not `texture()`.** The lookup runs in non-uniform
+  control flow (only where a slice was hit), where implicit derivatives are
+  undefined.
+- **Edge cases, all deliberate:** outside every slice stays black (the gate
+  there is 0 whatever the mode); `SliceCount 0` (no screen setup) still
+  passes the clip through untouched, *unscaled*; Random's never-hit column for
+  an empty view is never "hit", so it stays black too. A slice nested in
+  another gets its own whole frame; in Random, a view that leaves the nested
+  one out drops it from the hit test, so the outer slice owns that area and
+  shows its own picture there.
+
+### Default is Mask, not Fill — don't "fix" it to match the reference
+
+The reference product defaults to Fill, and so did this param while it was
+hidden (default `1`, harmless because Fill rendered as Mask). It now defaults
+to **Mask (0)**. The reason is in the user's own compositions: Resolume writes
+a parameter into the `.avc` **only when it differs from the declared
+default**. Of the sibling instances in his saved shows, eight store
+`<ParamChoice name="Scaling" … default="1" value="0"/>` (Mask) and several
+Chaser instances carry **no Scaling entry at all** — those take whatever the
+plugin's default is at load time. Leaving the default at Fill would have
+re-projected the whole clip into every slice of those shows the first time
+they were opened. With Mask as the default every saved instance, and every
+newly added one, looks exactly as before; Fill/Stretch are one click away.
+The stored meaning of the values (0/1/2) is unchanged.
+
+### Known limitation: minification aliasing
+
+Fill/Stretch squeeze a whole 1920-wide frame into what may be a 150 px slice
+— 10×+ minification — with a single bilinear tap per pixel. The input has no
+mip chain, so fine detail (thin lines, text) shimmers on moving content; the
+nested slice in the test render shows it as moiré on the test card's grid.
+Not fixed: a proper cure is a mip chain on a copy of the input, or a few taps
+scaled by the slice's minification. Raise it with the user if it shows on the
+wall rather than doing it in passing.
+
+### Verified without Resolume
+
+Offscreen renders of the real plugin classes (`scratchpad/phaseD1/`,
+`tools/render.cpp` with an `INPUT=card` test card: position gradient, grid,
+coloured corners and a chiral white "F") on an asymmetric wall — an
+axis-aligned 600×300 slice with a small slice nested in it, a 30° slice, a
+1500×40 strip, a 200×500 tall slice, and a 90° slice written the way Resolume
+writes one. `tools/analyse.py`, 105 checks, all pass:
+
+| check | result |
+|---|---|
+| Mask, default, gated Mask, Random per-view Mask vs pre-change build | byte-identical |
+| every slice, Fill and Stretch, vs an independent Python model | 0 px off by >3/255 (max 1.0) |
+| same, vs a Y-*mirrored* model | 49–95% off — the test can see a mirror |
+| Stretch: slice-local corners | red/green/blue/yellow on every slice's own TL/TR/BL/BR |
+| Fill: the F's aspect (coverage-weighted x/y spread on slice axes) | within 0.01–1.8% of the source's |
+| Stretch: the same ratio | matches `(w/1920)/(h/1080)` within 1.5% |
+| Fill on the 1500×40 strip | shows exactly the frame's middle 4.7% of height (the F's middle bar at u 0.4377..0.5317, model 0.4375..0.5312), full width |
+| A and B written with reversed winding | byte-identical |
+| gate under Fill/Stretch (Step 0.75 → 0.5) | lit = picture × 0.5 (±0.5), unlit black |
+| Bumper Fill/Stretch, Random per-view | byte-identical to Chaser's pixels |
+
+**Shader change:** the effect has to be removed and re-added in Resolume (or
+Resolume restarted) to pick it up.
 
 ## Pixelmap mode (LED test cards + PNG export)
 
@@ -972,6 +1237,88 @@ Both produced convincing false negatives; don't repeat them.
   `ChaserSequences.json`: the page calls `saveState()` on load, so a write
   at launch time is the proof.
 
+## Monitor status files (`ChaserStatus/`)
+
+Every slice plugin (Chaser, Bumper, Random, Outliner, Tiler, Sampler, Wiper and
+the three slice blends) writes one small JSON per instance for the Sequence
+Editor's monitor:
+
+```
+~/Documents/Resolume Arena/Preferences/ChaserStatus/<plugin>-<pid>-<instance>.json
+{"plugin":"Chaser","instance":3,"pid":1234,"project":"","sequence":"Sequence 1",
+ "pattern":"Off","envelope":"Linear","step":0.42,"stepIndex":6,"stepCount":16,
+ "slices":80,"geometryFile":"/…/HalaTivoli.xml","updatedAt":1796170000.0}
+```
+
+`src/StatusWriter.h` does it, **header-only and byte-identical in every folder
+that has it** (same independence rule as the parsers). Header-only so no
+harness or build script that lists a plugin's `.cpp` files by hand had to
+change. What the fields mean:
+
+- Dropdowns are reported as the **label Resolume shows** (`"All Slices"`,
+  `"Off"`, `"Linear"`, `"All"`), straight from the plugin's own
+  `last*DropdownNames[index]`. `project` is `selectedProjectName`, so `""` is
+  `Active (editor)`.
+- `stepIndex`/`stepCount` describe what is **playing** (the pattern when
+  Pattern isn't Off); both are `0` when no sequence is chosen.
+- Fields a plugin doesn't have are **omitted**, not sent empty: Bumper has no
+  `step` (no Step param); Outliner/Tiler no `envelope`; Sampler only
+  project/view/slices/geometryFile. Random's `stepIndex` is a running count of
+  selections made, with `selected` = size of the newest selection still fading
+  (0 = wall dark) and `mode`. Wiper adds `mode`; its Manual `stepIndex` is the
+  last Next-fired step.
+- `instance` is the plugin's own `instanceId` where it has one (so it matches
+  `created instance #N` in the log), else StatusWriter's own per-bundle counter.
+- **MaskBlend writes nothing** — it has no slices, sequence or project, so a
+  file would only say "an instance exists".
+
+The rules, each of which is the reason for a line in the header:
+
+- **Never in Preferences itself.** Every plugin re-lists its Project dropdown
+  when the Preferences directory's mtime moves. A file written (or renamed)
+  there once a second would re-list projects once a second in every instance.
+  Inside `ChaserStatus/` only that folder's mtime moves; the one exception is
+  the first `mkdir`, once per machine. `ListSequenceProjects()` and
+  `server.py` both filter on the `ChaserSequences - *.json` name, so the
+  subfolder itself is invisible to them (verified, not assumed).
+- **At most once a second, by steady clock**, gated before anything is
+  assembled; **atomic** (`.<name>.tmp` in the same folder, then `rename`).
+- **Never throws, never fails the frame.** C stdio plus `error_code`; the
+  first failure is logged once ("status file cannot create … monitor only"),
+  then silence. If `Preferences` itself is missing it does **not** create it
+  (`create_directory`, not `create_directories`).
+- **Numbers are formatted without `%f`/`%g`.** Those follow the C locale, and a
+  host that calls `setlocale()` with Slovene turns 0.42 into `0,42` — invalid
+  JSON. Proven: the test harness runs under `sl_SI.UTF-8`, where `printf`
+  really does print `0,50`. Non-finite numbers become `0`.
+- **Strings are escaped properly**: quotes, backslash, control characters
+  (`\u00XX`); valid UTF-8 passes through; an invalid byte becomes `�`, so
+  one odd name can't make the whole file unparseable.
+- **Written only from `ProcessOpenGL`**, which Resolume calls only while it
+  renders the instance — so an `updatedAt` that stops advancing means "not
+  rendering now", not "gone". The destructor deletes the file; a file left by
+  a crashed Resolume is recognisable by its dead `pid`. Reaping those is the
+  editor's job, not the plugin's.
+
+Verified (`scratchpad/phaseD5/status/`): all eleven plugins that write one (Delayer included), fresh and
+pre-existing `ChaserStatus/`, fake HOME — file appears, 4 writes in 3.5 s at
+≥1 s spacing, valid JSON, Preferences mtime unchanged after the first write
+(and never when the folder pre-existed), no `.tmp` left, file gone after
+destruction; hostile sequence/view names round-trip exactly.
+
+## Builds are Release by default
+
+Until Phase D5 every plugin built at **-O0**: no `CMakeLists.txt` set
+`CMAKE_BUILD_TYPE`, every `build/CMakeCache.txt` had it empty, and an empty
+build type on a single-config generator means no `-O` flag at all. Each
+`CMakeLists.txt` now defaults it to `Release` (`-O3 -DNDEBUG`, also for the
+FFGL SDK it builds) when nothing else was asked for; `-DCMAKE_BUILD_TYPE=Debug`
+still wins and Xcode-style multi-config generators are left alone. Because the
+check is `NOT CMAKE_BUILD_TYPE`, an existing build dir with the empty cache
+entry is upgraded on its next configure. CPU timings in older notes here were
+measured on -O0 bundles (see `../Bumper/CLAUDE.md`, where `-O2` was ~20×
+faster on the history walk).
+
 ## Build / install / test loop
 
 Run from **inside this folder** (its own CMake project root):
@@ -1010,13 +1357,11 @@ reasoning about the shader/parser.
   entirely in the v2→v3 rewrite (see "Architecture history" #3). `Step` is
   externally driven; with one Chaser instance per wall there's no
   cross-instance sync problem to begin with.
-- **No Fill/Stretch scaling implementation yet** — the `Scaling` param
-  (Mask/Fill/Stretch) exists for UI parity with the real product, but Fill/
-  Stretch currently behave identically to Mask. Real Fill/Stretch needs a
-  per-slice projective UV remap of the *entire* input texture into each
-  (possibly rotated) InputRect quad — a materially separate rendering
-  feature, deliberately deferred; ask before implementing, don't assume the
-  scope.
+- ~~No Fill/Stretch~~ — **built in Phase D** and the `Scaling` param is
+  visible again (same index; it was hidden, never removed, so nothing moved).
+  See "Scaling: Mask / Fill / Stretch (Phase D)". Two things from that
+  section that look like tidy-ups and are not: the default stays **Mask**,
+  not the reference product's Fill, and Mask must stay byte-identical.
 - **Native macOS app (Swift/SwiftUI) for the sequence editor** — a local
   Python + HTML/Canvas web tool was chosen instead: no Xcode/Swift toolchain
   alongside the C++/CMake plugin, faster to iterate.
@@ -1077,6 +1422,36 @@ reasoning about the shader/parser.
   `Echoes = 1` as "like no echo at all". The look-back window is also
   capped at the sequence length so it can never wrap and re-match the same
   slice from the previous cycle.
+- **`Echoes` is a `FF_TYPE_STANDARD` slider, not `FF_TYPE_INTEGER` — don't
+  switch it back.** Resolume draws an integer param as a `-`/`+` stepper with
+  no draggable slider, and the user could not set it that way ("echos ni na
+  sliderju ... da ni samo tako 0 1"). Standard makes it a real slider like
+  Sustain/Release, and `echoes` is kept a **float** (fractional hold, e.g. 2.5
+  steps) so the whole travel is useful. The range is **0–8**, not 0–32: at 32
+  one step was 3% of the slider and unhittable; 8 puts the useful values (0–4)
+  across the first half. `windowLength` therefore rounds up: `ceil(holdSteps)+1`.
+  Applied to **all five** plugins that carry Echoes (Chaser, Bumper, Random,
+  Outliner, Tiler) — Bumper/Random hold in *seconds* (`duration * echoes`),
+  which a fractional echoes suits even more naturally. Saved comps read Echoes
+  back on the new 0–8 scale, so an older instance needs it set once.
+- **`Echoes` is taken in real units — no `Denormalize`.** With
+  `SetParamRange` the host sends the number on the slider, not 0–1 (root
+  `CLAUDE.md` → "`SetParamRange` means the parameter speaks REAL units"). The
+  old `Denormalize( value, 0, 8 )` made a slider reading "1" hold 8 steps;
+  the user's saved compositions hold Echoes values above 1, which is what
+  proved it. `AddRangedParam` registers it.
+- **Project reloads the sequence file inside its setter.** Resolume restores a
+  saved composition by calling the setters in index order, Project (0) before
+  Pattern and Sequence. Loading the project's file only on the next frame meant
+  Sequence's saved index was resolved against the *Active* project's list, the
+  name then went missing in the real project's list, and every instance on a
+  non-active project came back playing its first sequence. Gated on the name
+  actually changing, which also stops `UpdateProjectDropdownIfChanged`'s call
+  back into the setter from recursing.
+- **A placeholder-only list never overwrites the remembered selection.** A
+  missing, half-written or unparseable file rebuilds the dropdowns as just
+  `All Slices` / `Off`; overwriting the remembered name then would reset the
+  selection permanently, even after the file came back.
 
 - **Both files must load in the CONSTRUCTOR, not only in
   `ProcessOpenGL`.** This is the single most important thing in this file;
@@ -1193,6 +1568,204 @@ reasoning about the shader/parser.
   changes, matching the style already established in `../SliceEdge`'s git
   history.
 
+## Editor: saving, keys and the slice list (Phase 1 of the UX review)
+
+Every edit writes the file Resolume plays, so the editor's failures are live
+failures. What changed, and why each one is load-bearing:
+
+- **`saveState()` checks `res.ok` and never throws.** It used to flash `Saved`
+  on a 409/500 and turn a network error into an unhandled rejection, which also
+  aborted `+ New` halfway (it awaits `saveState()` first). It now resolves
+  `true`/`false`; a failure turns the pill into a sticky `Not saved — <reason>`
+  that only the next successful save clears, and the 5 s ping retries the save
+  once the server answers. Only the newest request may update the pill. The
+  never-loaded guard moved into `saveAllowed()` unchanged — see "`saveState()`
+  refuses to write a state that was never loaded"; it still returns before any
+  request is made.
+- **A pending debounced save is flushed on `pagehide`/`beforeunload`** with
+  `navigator.sendBeacon` (`text/plain`; `server.py` parses the body whatever
+  the type). Same `saveAllowed()` guard. Beacons are capped at 64 KB and the
+  real payload is ~45 KB, so if projects grow past that the beacon is refused
+  and that one last edit is lost exactly as before — the fix then is a smaller
+  payload, not dropping the guard.
+- **Keys (Sequence mode):** `←`/`→` step, `1`–`9` jump, `Space` play/stop,
+  `Esc` stop (Phase 2 added more — see the next section); in Pixelmap `Esc` clears the selection. Ignored while typing and
+  with ⌘/Ctrl/Alt held. Play also stops on any sequence, project or mode change
+  — it used to keep ticking across all of them.
+- **Only the eye hides a slice.** The whole row used to be the toggle, and a
+  stray click hid a slice on the live wall.
+- **Nested slices keep their labels.** When a smaller slice covers a slice's
+  centre, its label moves to the first clear spot just inside its own edge
+  (`uncoveredLabelSpot`); uncovered slices are drawn exactly as before.
+- Mode button selected state was a specificity bug (`#modeBar button` beat
+  `.mode-btn.current`). The export path box keeps `direction: rtl` for
+  start-truncation but wraps the text in an LTR `<bdi>`, or `~/…` rendered as
+  `…/~`.
+
+## Editor: Live / Hold, undo, dialogs (Phase 2 of the UX review)
+
+### Live / Hold: editing during a show without touching the wall
+
+**It is a setting now, not a band.** The owner almost always works Live, so
+the full-width LIVE/HOLD band went: Live / Hold is *Settings (gear) → Plugins
+→ Hold edits until Publish* (`#holdToggle`; off = Live, the default). The
+stored value is still `pluginMode` in `ChaserProjects.json` and
+`setPluginMode()` is unchanged, so turning it off with held edits runs the
+same `Publish & go Live / Keep holding` question; the toggle's change handler
+re-renders afterwards so *Keep holding* puts the tick back. In Live only the
+status line says `Live · Resolume plays "X"`. In Hold an amber chip
+(`#holdChip`, `HOLD · edits held` / `nothing held` -- words, never a file
+count) and Publish appear in the toolbar; Publish is mint only when the server
+reports something pending and disabled otherwise. `#savedIndicator` and
+`#pendingInfo` kept their IDs and are red chips in the toolbar, shown only in
+their error states; the status line's `#saveState` is the quiet record of the
+last save. `#liveModeBtn`, `#holdModeBtn`, `#signBand`, `#bandMessage` and
+`#liveMessage` are gone (`#playsInfo` in the status line replaces the last).
+
+Every edit used to reach `ChaserSequences.json` within 300 ms, and switching
+project re-pointed every `Active (editor)` instance — so the editor could not
+be used mid-show without the half-built sequence (or another wall's
+sequences) flashing onto the LEDs. **Hold** fixes that; **Live** is the old
+behaviour, unchanged.
+
+- **The split is a `publish` flag on `POST /api/state`.** `false` writes
+  `ChaserProjects.json` only (nothing typed is ever lost); the derived plugin
+  files are written only on a publishing save. **Absent means publish**, so an
+  older page or client behaves exactly as before. Every existing refusal (409
+  on an empty list over a real one, 400s) runs before the flag is looked at.
+- **One write path, one guard.** Hold, Publish and the beacon all go through
+  `saveState()` / `flushPendingSave()` → `statePayload()`, which sets the flag
+  from `publishing()`. No new path to disk exists, so the never-loaded guard
+  in `saveAllowed()` covers all of it (`regress.js` §A asserts undo/Hold/
+  Publish before load write nothing).
+- **Mode persisted in `ChaserProjects.json` (`pluginMode`), not
+  localStorage.** It describes the files on disk — whether the plugins' files
+  lag the editor's — so it must read the same in the app and in any browser,
+  and survive a relaunch together with them. localStorage is per origin and
+  per WebView profile; the app and Chrome would disagree.
+- **"Pending" is computed by the server, by comparing** what a publish would
+  write with what is on disk (`pending_plugin_files()`, parsed JSON, including
+  files a publish would prune). Not an edit counter: undoing back to the
+  published state then correctly reads "nothing pending", and the answer
+  survives a relaunch for free. `wanted_project_files()` is shared with
+  `write_per_project_sequences()` so "what Publish would write" and "what it
+  wrote" can't be computed two ways.
+- **`publishedProject`** (also top level in `ChaserProjects.json`, kept by the
+  server) is which project `ChaserSequences.json` actually holds. In Hold the
+  open project and the played project can differ, and the status line says
+  `Resolume plays "X"`. Publish writes the *open* project into
+  `ChaserSequences.json`, same as Live would.
+- **Leaving Hold publishes by definition**, so it asks (`Publish & go Live` /
+  `Keep holding`), after first flushing a pending held edit so the count in
+  the question is the server's real answer.
+- **A server too old for Hold is detected and shouted about.** `static/` is
+  served per request, so new JS reaches the user on ⌘R while an old
+  `server.py` process may still be running — and that one ignores the flag and
+  publishes everything. A held save whose response lacks `published: false`
+  sets `holdUnsupported` and a red toolbar chip says Hold is NOT working; quitting
+  and reopening the app restarts the server. A Hold that silently doesn't hold
+  is worse than none.
+- Delete project / untick "In plugins" in Hold: the derived file is pruned on
+  Publish, not immediately — it is listed as pending until then.
+
+### Undo / redo
+
+Snapshot-based: the document is plain JSON already, so an undo step is
+`JSON.stringify({ a: activeIndex, p: state.projects })` from before the edit.
+No per-operation inverse to get wrong.
+
+- **Changes are noticed where they are saved.** `scheduleSave()` and
+  `saveState()` both call `noteUndoableChange()`, which pushes the previous
+  snapshot only when the document actually differs. Every mutation in the
+  editor already ends in one of those two, so nothing has to opt in — and a
+  new feature that forgets is still covered. A no-op (moving an empty step
+  among empty steps) adds no step.
+- **Grouping.** A paint-drag opens a gesture (`beginUndoGesture` /
+  `endUndoGesture`): one stroke, including the step auto-advance appends, is
+  one undo. Inspector edits coalesce by key (`pm:<scope>:<field>:<targets>`)
+  within 1.5 s, because a colour picker fires on every pixel of a drag.
+- **Not undoable, on purpose:** selection, current step, Play, Live/Hold —
+  navigation, not edits.
+- **Switching project in the dropdown clears the history.** The snapshot
+  includes which project is open, so an undo reaching back past a switch would
+  switch project too — which in Live repoints every plugin. New/delete project
+  *are* undoable (that is their exact reverse).
+- **Anchors after an undo.** The snapshot carries its own anchors, so a
+  restore is consistent by construction; `repairAnchorsAfterRestore()` still
+  re-captures any sequence whose anchors don't line up with its steps, but
+  leaves matching ones alone — anchors deliberately describing an older layout
+  (a remap declined at Refresh) are what `⟳` resolves against later. Every
+  new step operation (insert, duplicate, move, delete) calls `captureAnchors`
+  like the old ones.
+- An undo goes through `scheduleSave()` like any edit: debounce, guard and the
+  Live/Hold rules all apply.
+- 100 levels (~30 KB per snapshot on the real data, so ~3 MB worst case).
+
+### ⌘Z in the app: WKWebView gives the page the key first
+
+The native Edit menu has Undo/Redo with ⌘Z/⇧⌘Z, so the worry was that AppKit
+swallows the key before JS sees it. **It doesn't** — verified with a probe app
+(`scratchpad/keyprobe/`) that posted ⌘Z/⇧⌘Z into a WKWebView under exactly
+that menu: the page always got both keydowns; with `preventDefault` the menu
+action never ran, without it the menu ran afterwards (WebKit resends unhandled
+key equivalents). So the keydown handler alone is enough, and there is never a
+double undo.
+
+What *was* dead was a **mouse click** on Edit > Undo: it sent `undo:` to
+WebKit's own (empty) undo manager. The menu items now target the app
+delegate's `editorUndo:`/`editorRedo:`, which call
+`window.chaserEditor.menuCommand()`. The page answers `native` when a text
+field has focus (or the editor isn't loaded), and the app then sends the
+ordinary `undo:` down the responder chain — so typing in the inspector or a
+dialog keeps its own text undo, also via ⌘Z, which the page deliberately does
+not `preventDefault` in a text field. `probe2.m` checks all three paths.
+
+The binary was rebuilt exactly as `install.sh` does (same clang flags, ad-hoc
+`codesign` of a bundle copy, `CodeResources` identical) and moved into
+`Contents/MacOS/` with a same-directory rename, so a running instance keeps
+its old image and the new one takes effect on the next launch.
+
+### alert / confirm / prompt are in-page dialogs now (`static/dialog.js`)
+
+`uiAlert` / `uiConfirm` / `uiPrompt` — one small promise-based modal, the
+same in the app and a browser, that doesn't freeze the page (Play kept
+stalling behind a native sheet). **Semantics are the native ones exactly**,
+because every call site was written against them: prompt OK returns the text
+(`''` included), Cancel/Esc returns `null` — never `''`; confirm returns a
+boolean. Set Folder depends on that distinction. Enter = OK (except on a
+focused Cancel), Esc = Cancel, Tab is trapped, backdrop clicks answer nothing,
+and requests queue rather than stack.
+
+- **`isDialogOpen()` gates every editor shortcut.** Without it, Delete with
+  focus on the dialog's OK button deleted a step behind the dialog.
+- **Call sites re-check after the await** (`project() !== p`, the sequence
+  still at that index): the question is now asynchronous, so the world is
+  re-validated before acting on the answer.
+- **The WKUIDelegate alert/confirm/prompt methods stay.** `init()` falls back
+  to native `alert()` when `dialog.js` itself is the file that failed to load
+  (it is in `missingDependency()`), and they are a safety net for anything
+  that still calls the natives. `runOpenPanel` is needed regardless.
+- `regress.js` stubs `uiPrompt`/`uiConfirm`/`uiAlert` with the same answers it
+  used to give `window.prompt/confirm/alert`, and now also asserts that + New
+  actually reached its prompt in §A — otherwise "no POST" could pass because
+  the button died instead of because the guard held.
+
+### Smaller things found while testing
+
+- **The canvas hit test was off whenever the step bar grew a scrollbar.**
+  `resizeCanvas()` ran only on window resize, and `canvasPoint()` assumed the
+  backing store is exactly `devicePixelRatio` × the CSS size. A long sequence
+  gives the step bar a horizontal scrollbar, the canvas loses ~26 px of
+  height, and clicks near the bottom edge missed their slice entirely.
+  `canvasPoint()` now uses the real `canvas.width / rect.width` ratio and a
+  `ResizeObserver` on the canvas calls `resizeCanvas()`.
+- Play is `requestAnimationFrame`-driven; `previewGate()` is
+  `ChaserPlugin.cpp`'s `SliceGateAtStep()` + `HitGate()` line for line (hold
+  `echoes` steps fully, then Sustain/Release -- or, since Phase B, the selected
+  envelope's samples -- over one final step, look-back capped at the sequence
+  length). Change one, change the other. Preview fields and the auto-advance
+  tick are per-viewer conveniences in localStorage, never in the document.
+
 ## Hidden slices (the editor's slice list)
 
 The Sequence Editor's sidebar lists every slice with a visibility toggle.
@@ -1250,7 +1823,10 @@ What's implemented here, and why it's shaped this way:
   panels into rows and columns is the one part that would be fragile here --
   so it is deliberately out of scope. Confirmed with the user before
   building. If it's ever wanted, add it to `buildSteps` rather than
-  reintroducing patterns into the plugin.
+  reintroducing patterns into the plugin. **The grid arrived in Phase B as the
+  Factory**, deliberately *beside* `buildSteps` rather than in it: the
+  generated block keeps running on `buildSteps` unchanged (see "Editor:
+  Phase B" → Factory).
 - `modulo: N` puts the slice at ordered index `i` into step `i % N`, which
   is exactly what makes ODD/EVEN (`modulo: 2`) — same trick the original
   documents for its Modulo control.
@@ -1272,3 +1848,670 @@ listed in the editor" above for the current arrangement and the two
 constraints it imposes (stable leading block, seeded RND). The `buildSteps` /
 `repeatSteps` engine described here is unchanged — only who calls it, and
 when, changed.
+
+## Editor design system (Resolume Arena's language)
+
+The editor is drawn in **Resolume Arena's own design language**, on the
+owner's request, so it sits next to Arena during a show as if it were part of
+it. This replaced an earlier "photoluminescent wayfinding" world (red LIVE /
+amber HOLD band, Barlow, phosphor green). The evidence is Arena's own: its web
+remote's stylesheet (`/Applications/Resolume Arena/rest/example/static/css/main.*.css`)
+and Arena 7 screenshots. The system is recorded in `SequenceEditor/DESIGN.md`
+(+ `.impeccable/design.json`); the direction contract is
+`SequenceEditor/.impeccable/surfaces/static-index-html.md`. Those files are
+scoped to the editor -- the rest of this repo has no web UI.
+
+- **Tokens live in `:root` in `style.css`**, named after Arena's roles: black
+  ground, `#1a1a1a` panels 2 px apart (Arena separates with black, not grey
+  lines), `#1d1d1d` rows on 1 px black separators, `#2a5345` group header
+  bars, `#3a3a3a` buttons (`#50504f` hover), `#080808` fields, `#0f0f0f`
+  context menus, `#202020` modal. Secondary/tertiary inks are measured ≥4.5:1
+  on the grounds they sit on (`--ink-3` is `#939393`, not Arena's lighter
+  greys, for that reason; the selected panel tab is `#3a6b5a`, a darker
+  `#4d8c75`, because white on Arena's own teal is 3.5:1).
+- **One colour, one meaning still holds**, with Arena's meanings: **mint
+  `#80ffd2` = on / current** (a lit slice, the current step / mode / row /
+  segment, a toggle that is on, Publish when something is held, Play while
+  playing) -- never a plain action: Export PNG (`button.primary`) is a normal
+  button with a bold word and a mint pictogram, because a mint fill beside the
+  Map segments read as one more selected choice; **teal = structure** (header bars, the selected panel tab, group
+  labels, the share-lit bar in a step cell), never a state; **amber = Hold
+  and "not yet"** (the Hold chip, *Source changed*, the Monitor's *Check*);
+  **red = failure or destruction** (*Not saved*, *Hold is NOT working*,
+  Delete / Clear / Overwrite); **white = selection on the canvas** (lasso,
+  boxes, Directions, Factory borders, envelope anchors, step-copy marks),
+  because mint there already means lit. The Monitor playhead is plain light
+  ink in a different shape (inset ring with a dark gap; a bar under the step
+  cell). Colour names in the phase notes below (phosphor, cyan, red LIVE)
+  predate this and map to mint / white / gone.
+- **The canvas mirrors the tokens in `STAGE` in `app.js`** (the canvas can't
+  cheaply read CSS variables every frame) -- change them together;
+  `DIR_STAGE` in `directions.js` likewise. Lit vs unlit differs hugely in
+  lightness and the label flips weight as well as colour. Unlit edge `#666`
+  is 3.7:1 on the black canvas. The pixelmap preview's selection outline is
+  white over a black keyline (`renderPixelmapPreview`, preview only);
+  `drawPixelmap` and `SLICE_DEFAULTS` are untouched.
+
+**Live / Hold is a setting** (Settings gear → *Hold edits until Publish*),
+not a band -- see "Live / Hold" below for the change. In Live nothing is
+shown but the status line; Hold adds an amber chip and Publish to the toolbar;
+the two failures are red chips there (`#savedIndicator`, `#pendingInfo`)
+with short fixed words (`Not saved`, `Hold NOT working`) so they never
+truncate, and the full reason in the status line and the tooltip.
+
+**Chrome split by how often it is touched.** One 34 px toolbar (wall,
+source, state chips, Undo/Redo, Keys, Monitor, Settings), a vertical mode rail
+(it exists because five tabs do not fit at 900 px), the right panel, the step
+bar or the Pixelmap map bar, and a 22 px status line. Project admin
+(new/rename/delete/offer-in-plugins) is behind the `⋯` menu. Menus close on
+an item click, an outside click or Esc (`closeMenus`); an Esc that closes a
+menu is swallowed in the capture phase so it does not also stop Play. A menu
+row that is a setting (Hold, Offer in plugins) is a checkbox in a label, not
+a button, so a click keeps the menu open. When the toolbar is full the source
+group gives way first (capture time, then the select), then the words of
+Undo/Redo/Keys/labels (≤1180 px; each keeps its `aria-label`); the state
+chips keep at least their first words and the full sentence in the tooltip.
+Nothing wraps or scrolls sideways down to the app's 900 × 600 minimum
+(`ChaserEditorApp.m`).
+
+**The step bar is a score.** Each step is an Arena column header: its number
+and a teal bar whose length is the share of the *visible* wall it lights
+(minimum a sliver); empty steps are dashed; the current step is mint with a
+notch above it. Only `#stepScroller` scrolls, so Play and Add never leave the
+screen. The current step is centred by setting the strip's `scrollLeft`
+directly -- **not** with `scrollIntoView()`, which also scrolls every
+ancestor, including the `overflow: hidden` body: at 900 px that shifted the
+whole window sideways with no scrollbar to bring it back. Same for keeping
+the current sequence in view in the sidebar. `renderStepBar()` has to run
+after anything that changes step contents or visibility, and writes
+`Step 21 / 44` into the tools row (`#stepPosition`).
+
+**The readout** (`#stageReadout`) names the current step's lit slices and the
+slice under the pointer -- on a small window the only place a thin slice's
+name appears.
+
+**Segmented choices.** A short option list is drawn as Arena draws an option
+parameter while it fits: equal segments, the chosen one mint. The inspector
+renders them itself (`buildWidget`, ≤5 options, ≤26 characters in all); the
+preview's steps per beat and the Map choice use `segmentSelect()` in
+`app.js`, which keeps the real `<select>` hidden in the DOM (same ID,
+listeners and value) and wraps that one element's `value` setter so a value
+set from code repaints the segments. It is called *after* the
+`.menu-panel button` close-on-click loop on purpose, or a segment inside the
+preview popover would close it. Without a real DOM (the `regress.js` stub) it
+does nothing.
+
+**Inspector.** Arena's panel tabs (*Slices* / *Project*), group header bars
+with the disclosure triangle, parameter rows with a right-aligned label
+column. Groups are `<details>` with open state in localStorage
+(`chaserEditor.inspector`), a "N changed" badge that shows even when closed,
+and help behind `ⓘ`. The schema in `PIXELMAP_SCHEMA` is UI-only; the 51 keys
+are unchanged.
+
+**Type and icons.** Noto Sans, Arena's face, 13 px body, 12 px controls and
+row labels, 11 px meta, weights 400/600/700, tabular numerals for counts and
+steps, no display type. It is inlined as `data:` URIs in `static/fonts.css`
+rather than shipped as `.woff2`, because `server.py`'s `STATIC_TYPES` is
+built at import time -- a new file type would 404 on a server process that
+predates it (the same trap as "Static files are resolved per request") --
+and the app must work offline at a venue. Pictograms are one SVG sprite in
+`index.html` (one 1.75 stroke; the disclosure triangle is the one filled
+shape), used via `iconHtml()`; every icon-only button carries an
+`aria-label`.
+
+**Accessibility floor:** a 2 px mint focus ring (ink on something already
+mint) on every control -- and on dialog buttons even after a mouse click,
+because the focused button is what Enter answers (Cancel on a destructive
+question), and `:focus-visible` alone hid it after a click -- `aria-pressed` on mode tabs, segments, toggles and
+inspector tabs, `aria-current` on the current step and sequence, `aria-live`
+on the save state, the Hold chip and the status line, checkboxes drawn as
+Arena's square toggles but still real checkboxes, `prefers-reduced-motion`
+honoured.
+
+**Critique.** Impeccable critique after the build: 30/40 (the wayfinding
+design scored 32). Fixed from it: failure chips shortened with the reason in
+the status line, Refresh/Source changed no longer clipped, Export PNG no
+longer mint, the dialog's focused button always marked, the status line 12 px
+with the mode word in bold ink, header hovers on `#3a6b5a`, the Settings help
+at 12 px, a how-to line in Directions while nothing is selected. Left as is,
+on purpose: the current list row stays a full mint fill (a side stripe is the
+spec's alternative, but a one-sided bar is a banned pattern and Arena's own
+current column is a fill); the detector's cramped-padding hits on 24 px
+header bars and 28 px rows are text centred by `min-height` +
+`align-items`, not padding.
+
+**Testing note.** Checked against a scratch HOME on port 8797 (never 8765):
+`scratchpad/rstyle/cdp/capture.mjs` (headless CDP) shoots every mode plus
+Settings, Keys, Monitor, preview, Hold, a dialog and the worst case of both
+red chips at 1440 × 900, 1280 × 800, 1060 × 800 and 900 × 600 and asserts no
+sideways overflow; `export.mjs` exports all 24 maps from the old and the new
+build for the byte-identity check. `regress.js` needed no change: it reaches
+the Hold warning through `#pendingInfo`, which kept its ID.
+
+## Editor: Phase A (box select, step copy, zoom, LED wall, export dialog)
+
+All in `SequenceEditor/static/` plus one read-only endpoint in `server.py`. No
+FFGL code, no new file on disk, no change to either JSON file's shape.
+
+### Every new edit goes through the old write path
+
+Box select, drag/multi copy, the step-count field, `⌥→`/`⌥←` and `⌘V` all
+end in `scheduleSave()` (directly or via `afterStepEdit()`), so the
+never-loaded guard, Live/Hold and undo cover them with no code of their own.
+Each one mutates first and calls `captureAnchors()` (see "Position anchors");
+a gesture that writes in several places (a box that also auto-advances) wraps
+them in `beginUndoGesture()` / `endUndoGesture()` so it is **one** undo step.
+`regress.js` §D1 puts real projects in memory with `stateLoaded` still false,
+runs every new mutation, asserts the edits happened in memory and that **no**
+POST or beacon went out; §D2–D7 assert one undo step each, anchors lining up,
+and that the export asks `/api/pixelmap/check` before any `/api/pixelmap` and
+never touches `/api/state`.
+
+### Box select: centre-inside, modifiers at release, ⌥ hides as a group
+
+- **A slice is caught when its centre is in the box**, the Pixelmap lasso's
+  rule. Intersect would catch the big slice the box was dragged across.
+- **Modifiers are read at release** (`boxActionFor()` on the `mouseup`), and
+  a modifier pressed mid-drag updates the readout live. Precedence when
+  several are held: `⌥` > `⌘/Ctrl` > `⇧` > none.
+- **No modifier switches each slice individually**; it is the only box action
+  `⇧` (on) and `⌘` (off) can't already express.
+- **`⌥` hides as a group**: if any caught slice is visible they are all
+  hidden, otherwise all shown. Flipping each slice would, over a half-hidden
+  region, show one half and hide the other on the live wall. Hidden slices are
+  caught only by `⌥`. Hiding still never edits a step (`regress.js` §D3
+  asserts it).
+- A box that only lit slices auto-advances, like a paint stroke that only
+  lit slices, inside the same undo step.
+- The drag tool used for testing does not pass `⌥` to mouse events. The `⌥`
+  path was checked with synthetic events carrying `altKey`; a real `⌥`-drag in
+  the app is still worth one manual try.
+
+### Step copy: mouse events, not HTML drag-and-drop
+
+The hold timer (500 ms → every n-th step) and the arcs need the pointer
+continuously, and the window-level file-drop handler (which must swallow every
+file drop) stays out of it. A copy **replaces** the target; dragging left
+copies back towards the start. Arcs are drawn only to targets visible in the
+strip; ones to scrolled-away steps were long diagonals across the sidebar,
+and the readout already lists every target. A drag that copies nothing keeps
+its click, so a sloppy click (more than 5 px, released on its own cell)
+still selects the step. Keyboard alternative: `⌘C` / `⌘V` (in memory, and
+only when no page text is selected, so `⌘C` on help text still copies text).
+
+### Zoom & pan: a view on top of the fit, never stored, never exported
+
+`transform = fit * zoom + pan` (`viewTransform()`), one view per mode, reset
+on project / map / Refresh. Everything that turns the mouse into a slice
+already read `transform`, so hit-test, paint, box, lasso and labels work at
+any zoom with no changes. Not saved anywhere: zoom is how you look, not part
+of the wall.
+
+- **Space is now tap-to-play, hold-to-pan.** Play fires on `keyup`, and only
+  if no drag happened while it was held. Middle-button drag pans too.
+- A mouse-wheel notch (|delta| ≥ 50) is a fixed 1.25× step; a pinch's small
+  deltas zoom continuously. Scaling the notch by its delta made 6 notches
+  1800%. WebKit (the app, Safari) delivers a pinch as `gesture*` events,
+  Chrome as ctrl+wheel; both are handled, and ctrl+wheel is ignored during a
+  WebKit gesture so it can't double-zoom. The `gesture*` path is untested in a
+  browser here (Chrome never fires it).
+- **The corner controls (`#canvasTools`) are the one cited exception to "the
+  canvas is the work"**: asked for by the owner, small, and about how the wall
+  is looked at. `fitRect()` keeps the wall clear of them **at fit** by
+  reserving a strip along the bottom or the right, whichever leaves the wall
+  bigger. Without it a height-bound wall ran under the controls and its corner
+  slice was covered.
+
+### Pixelmap export is byte-identical, and a trap found proving it
+
+The export path never reads `transform`; `drawPixelmap` and its helpers are
+textually unchanged (same md5 over the whole renderer block). Verified by
+exporting all 24 maps (12 projects × Input/Output) from a scratch copy, with
+the pre-Phase-A code on one port and the new code on another: **all 24 PNGs
+byte-identical** when the preview has drawn at the same scale.
+
+**The trap:** the exported PNG's **logo pixels** depend on the scale the
+**preview** last drew that logo bitmap at. It looks like Chrome's
+decoded-image cache, though that cause was never pinned down. Zooming the
+preview to 310% and then exporting changed 10 of 24 files, all only inside
+the logo (identical by eye, up to ~110/255 on edge pixels). The **original**
+code, with its canvas enlarged to 2400 × 1800 before exporting, produced
+exactly the same 10 changed hashes. So this is pre-existing, not Phase A:
+the old code's export also varies with window size. `fitRect()`'s chip
+reserve moves the preview scale a little too; with the original fit patched
+back in, the new export matched the baseline byte for byte. A byte-identity
+test must hold the preview's logo scale constant. A real fix would draw the
+export's logo from a freshly decoded bitmap (`createImageBitmap`); not done,
+because that by definition changes the PNG.
+
+### Export dialog: ask before overwriting
+
+`POST /api/pixelmap/check {folder, names}` → `{exists[], nextVersion,
+displayFolder}`. It only stats files; names are reduced to their basename and
+must be `.png`, the same as the save itself. It is a POST because a folder
+path doesn't belong in a URL. `nextVersion` is the smallest N ≥ 2 free for
+**every** file, so one export is one version. The unversioned file counts as
+v1. If the server is too old to answer (a stale process, see "Static files
+are resolved per request"), the dialog says *not checked* and greys out the
+version option instead of calling the files new. `uiDialog()` in `dialog.js`
+is a confirm with an extra `body` node; its Tab trap now covers whatever
+controls the body brings.
+
+### LED wall and the reclaimed height
+
+- Unlit slices: fill `#222c27` with a faint screen-space dot matrix
+  (`unlitPanelFill()`, texture rather than real pitch, so it does not scale
+  with zoom), edge `#5a6a61` = 3.5:1 against the canvas ground (it was
+  `#3a4640`, exactly 2.0:1). Hidden slices keep the dashed outline, drawn
+  underneath. `STAGE` in `app.js` mirrors these; it is the canvas, not the
+  chrome palette.
+- Slice names: Always / On hover / Off, localStorage `chaserEditor.labels`
+  with try/catch, like the other per-viewer settings.
+- The readout moved into the tools row (`flex: 1`, ellipsis), giving the
+  canvas 32 px at every size (1440×900: 626→658, 1280×800: 526→558,
+  900×600: 326→358, measured headless). To leave it room, the step tools drop
+  their words at ≤1320 px (pictogram plus `aria-label` stay). At 1280 the
+  readout has 542 px. Nothing wraps or scrolls sideways down to 900×600. The
+  Keys panel got taller and now scrolls (`max-height`) instead of running off
+  the top of a 600 px window.
+- Downbeats (steps 1, 5, 9 …): a 2 × 5 px tick above the cell and a 7 px gap
+  before it. Spacing and a mark, because all four signal colours are taken.
+  Drag-to-copy marks are cyan (selection): until release they are where the
+  copy *will* go, not anything lit.
+
+`scratchpad/phaseA/capture.mjs` (headless Chrome over CDP, ports 8798/8799
+only) produced the layout numbers above.
+
+## Editor: Phase B (Views, Factory, Envelopes)
+
+The editor side of the plugin work in "Envelope and View" above. All in
+`SequenceEditor/static/` (new `factory.js`, `envelopes.js`) plus two small
+`server.py` changes. The plugins' file format was fixed before this started;
+the editor writes exactly that.
+
+### File formats
+
+```
+ChaserProjects.json (editor)                 every derived plugin file
+{ activeProject, pluginMode, publishedProject,   { sequences, hiddenSlices,
+  envelopes: [ { name, points: [                   views:     [ {name, slices} ],
+      { x, y, in:[dx,dy], out:[dx,dy], smooth }    envelopes: [ {name, samples[256]} ] }
+  ] } ],                                  <- global, top level
+  projects: [ { ..., hiddenSlices,
+      views: [ { name, slices } ],        <- per project; slices = VISIBLE
+      sequences: [ { name, steps, anchors,
+          factory: { preset, direction, flipX, flipY, block, modulo,
+                     mirrorX, mirrorY, pingPong, shuffle, seed,
+                     grid: { x:[...], y:[...] } } } ] } ] }
+```
+
+- **Views are stored in the plugins' own shape** (`slices` = the visible
+  ones), so `pluginPayload()` copies them and nothing translates. All is not
+  a stored view; it is `hiddenSlices`, unchanged in meaning and on disk.
+- **A new slice (Refresh) is visible in All and in no custom view** -- falls
+  straight out of "store what is visible": nobody hid it, nobody added it. A
+  view built for the left wing must not quietly grow a centre slice.
+- **Envelopes are sent once per save, not per project.** The editor posts
+  `envelopes` (its own curve form, written top level into
+  `ChaserProjects.json`) and `pluginEnvelopes` (`[{name, samples}]`), and
+  `server.py`'s `merge_plugin_envelopes()` puts the samples into
+  `ChaserSequences.json` and every per-project file *before* anything is
+  written or diffed, so Hold's pending list and Publish see the same files.
+  Repeating ~2 KB per curve inside every exposed project's payload would push
+  the pagehide beacon past its 64 KB cap (the real payload is already ~45 KB),
+  and a refused beacon silently loses the last edit.
+- **A save without the `envelopes` key keeps what is on disk** (only an
+  explicit list, empty included, replaces it). The server answers
+  `envelopes: true`; a page talking to a server process that predates this
+  turns the save pill into a sticky `Not saved — the server is too old to keep
+  envelopes`, the same trap and the same answer as "Hold is NOT working".
+- **Samples are rounded to 4 decimals** and clamped to 0..1 (the plugins clamp
+  too). Verified through the real parser: a derived file fed to
+  `Chaser/src/SequenceFileParser.cpp` (`scratchpad/phaseBed/parser/rt.cpp`)
+  parses all views and envelopes, and C++ `SampleEnvelope()` equals the
+  editor's `sampleEnvelopeAt()` to the printed 6 decimals at every t tried;
+  the file's samples equal the editor re-sampling the stored curves.
+- **The generated block is byte-for-byte what it was.** `PRESETS` /
+  `buildSteps` are untouched, and `isHiddenName( name, forProject )` with a
+  project always means All -- so looking at a custom view in the editor can
+  never change what the plugins' Pattern list plays. Checked on a scratch copy
+  of the real data: every project's generated block equal before and after.
+
+### Views
+
+- **Active view is navigation, not document**: `state.activeView`, never
+  saved, never undone, back to All on a project switch. Creating, renaming,
+  reordering, deleting and toggling slices in a view *are* document edits and
+  go through `scheduleSave()` like everything else (undo, Hold, the
+  never-loaded guard).
+- **Without `forProject`, `isHidden()` means the active view**, so the slice
+  list, the canvas (slices outside the view are drawn dashed like hidden
+  ones, and leave the hit test), box ⌥-hide, the step fill bars, the Factory
+  and the lasso all follow it with no code of their own.
+- **Pixelmap ignores views** (`activeViewObject()` returns null there):
+  `drawPixelmap` filters with `isHidden()`, and the exported PNG must not
+  depend on which view the slice list was left on.
+- **Hiding in a view never edits a sequence** (the "Hide all" wipe rule).
+  Instead a sequence lighting slices the view leaves out gets an eye-off
+  pictogram + count on its row, and the readout names them for the current
+  step. In All this counts hidden slices -- accurate (those steps light
+  nothing there), and never an error.
+- **"All" is reserved** as a view name (the plugins' entry 0) and names are
+  unique. Rename and delete say that plugin instances pinned to the old name
+  fall back to All -- avoid needless renames.
+
+### Factory (`factory.js`)
+
+Copied from the reference's own documentation
+(hybridconstructs.com/support/chaser/factory), where it was specific: grid by
+centre points, drag / delete / ⌥-drag-to-copy borders, settings saved per
+sequence, hand edits kept until a setting is touched again, Mirror = "mirrors
+each step across the grid's center", Shuffle = "randomly reorders the current
+steps". Decided here, where it was not:
+
+- **Clustering is 1-D per axis with a gap of half the MEDIAN slice extent**,
+  relative to slice size so any resolution clusters the same, and robust to a
+  row whose slices sit a few pixels out of line (the reference's own example
+  of the default grid going wrong). On HalaTivoli it gives 3 × 4 -- the thin
+  pillars and wide panels share columns -- which is exactly what the
+  draggable borders are for.
+- **Grid stored normalised to the layout bounds**, like the anchors, so a wall
+  moved as a unit keeps its grid. A sequence that never had a factory shows
+  the defaults over a fresh auto grid and saves nothing until a setting is
+  touched.
+- **Horizontal = row by row (reading order), Vertical = column by column**,
+  one slice per step; Row / Column light a whole row / column per step;
+  Random = every slice once (seeded, Re-roll changes the seed); **Centre out**
+  was added because CENTER OUT had to be expressible, and either Flip turns it
+  outside-in. Ping-pong was added for PINGPONG. Block and Modulo are
+  `buildSteps`' rules (group i → step i mod N).
+- **The 8 built-in patterns are Factory presets that call the real
+  `PRESETS[].build()`**, not grid approximations of them: L-R by pure centre-x
+  and "Vertical" over a grid are different orders on any multi-row wall, and a
+  preset that played something else than the Pattern list would be a lie.
+  While `preset` is set the settings shown are its nearest grid equivalent;
+  touching any of them clears it and continues as a custom factory from there.
+  `regress.js` §E7 checks every preset equals the plugins' generated block.
+- **The first setting touched on a hand-built sequence asks** ("Replace
+  steps", Cancel focused) -- ⌘Z would bring them back, but on a live wall the
+  wrong steps would already have played. An empty sequence just fills.
+- Every regeneration calls `captureAnchors()`; one setting = one undo step; a
+  border drag is one gesture. Delete/Backspace in Factory removes the selected
+  border and never a step (app.js's step keys stand aside there).
+- In Factory the slices are labelled with the step numbers that light them:
+  order is what is being designed there; the readout still names slices.
+- ⌥-drag on empty canvas draws a new border, its direction picked by the drag
+  (down = a column border). The drag tool used for testing does not pass ⌥,
+  so both ⌥ paths were checked with synthetic events carrying `altKey`.
+
+### Envelopes (`envelopes.js`)
+
+- **Cubic Bezier anchors with in/out handles; the curve on screen is drawn
+  from the 256 samples**, not from the Bezier, so a handle that overshoots
+  0..1 shows the clamp the plugins apply. What you see is what plays.
+- **Monotone in x by construction**: `segmentControls()` clamps the handles'
+  x so x0 ≤ x1 ≤ x2 ≤ x3 per segment (then x'(t) ≥ 0), and sampling inverts
+  x(t) by bisection. Drawing and sampling share that function. Out handles
+  can only point forward, in handles back.
+- **Double-click insert splits the segment with de Casteljau**, so adding an
+  anchor does not move the curve (regress §E5: max difference 0).
+- Endpoints are fixed at x = 0 and 1 (drawn as bars; only their level
+  moves), cannot be deleted, and the numeric Time field is disabled for them.
+  Anchor drags snap to 0.05 (⌘/Ctrl lets go), ⇧ locks an axis, ⌥ on a handle
+  sets `smooth = false` for good; Make linear puts both handles a third along
+  the chord and makes both ends corners.
+- **Envelopes are global and in the undo snapshot** (`e` next to `a`/`p`);
+  switching project still clears the history, as before.
+- **Starter curves only when the key is absent.** A file without
+  `envelopes` (every file before Phase B) gets Linear fall / Punch / Slow fade
+  / Double flash; an empty list stays empty -- deleting them all is a choice.
+  "Linear" is reserved (the plugins' entry 0).
+- **Preview parity**: `previewGate()` now calls `hitGate()`, HitGate() in
+  JS: hold → 1, then `t` through one final step is Sus/Rel or
+  `sampleEnvelopeAt(samples, t)` (SampleEnvelope() line for line), and **0
+  after that step** even when a curve ends above 0. `regress.js` §E6 compares
+  it with an independent re-derivation over 13 040 cases: bit-identical. The
+  preview's Env selector greys Sus/Rel out, like the plugins hide them, and
+  is remembered by name in localStorage (per viewer).
+
+### The mode rail
+
+Four modes no longer fit the work bar as tabs at 900 px, so Sequences /
+Factory / Envelopes / Pixelmap moved to a rail down the left (pictogram over
+word, current inverted) -- see DESIGN.md → Mode Rail. One body class per mode
+(`sequences-mode`, `factory-mode`, `envelopes-mode`, `pixelmap-mode`) is the
+whole switch; `pixelmap-mode` kept its name. Factory keeps the step bar (so
+Play and the step tools work there); Envelopes has its own canvas
+(`#envCanvas`) and no bottom bar.
+
+**Load order matters now**: `factory.js` and `envelopes.js` load *before*
+`app.js`, because `init()` (at the end of app.js) checks them in
+`missingDependency()`; they therefore only touch app.js's top-level names
+(`canvas`, `state`, `STAGE`, …) inside handlers, never at load -- the Factory
+canvas listener is bound by `getElementById( 'stageCanvas' )` for that reason.
+
+### Phase A follow-ups done here
+
+- Destructive dialogs (OK label `Delete…` / `Clear…` / `Replace…`) open with
+  **Cancel focused**; Enter on it means Cancel. Checked in Chrome with a real
+  Enter key.
+- Hidden slices sharing a centre no longer print their names on top of each
+  other ("SlSlice1"): the hidden pass passes the labels drawn so far, and a
+  clashing label moves to a clear spot just inside its own edge or is left
+  out. Checked on SM26 (Slice / Slice 1 share a centre).
+- Names: on hover draws the name in a tag up and to the right of the pointer
+  (flipped at the edges), not on the slice under the cursor.
+- A fast paint stroke walks the segment between two mousemove events in 3 px
+  steps, so it lights every slice it crossed (one jump from Slice 2 to Slice 5
+  lit 2, 3, 4, 5).
+- The export button reads **Overwrite** / `Export N, overwrite K` when files
+  are already there, and follows the version tick live.
+- `.step-count .unit` on the current sequence row is `ink-2` (ink-3 measured
+  4.49:1 on that row's ground).
+- The detector's off-system values became named tokens in `:root` and in
+  DESIGN.md (selection ground, band well, the Publish insets, the current
+  step's fill shades, the failure stamp's ground and ink, the 1 px hair
+  radius, the 15 px dialog message). The detector now reports nothing on the
+  static files or the running page.
+
+### Verification
+
+`scratchpad/pmtest/regress.js` §E (116 checks in all, green): the
+never-loaded guard over every new write path (view create/toggle, Factory
+touch and New, envelope insert/duplicate/move -- zero POSTs, zero beacons
+with projects in memory), Hold/Publish for views and envelopes, payload shape,
+one undo step each, presets == the generated block, previewGate == HitGate.
+A scratch copy of the real data on port 8796 (`scratchpad/edhomeB`) was
+driven in Chrome; `scratchpad/phaseBed/cdp/capture.mjs` (headless, CDP) shot
+every mode at 1440 × 900, 1280 × 800 and 900 × 600 with no sideways overflow.
+
+## Editor: Phases C and D (Directions, Monitor, Import, layout)
+
+The editor side of the plugins' per-slice `directions` key (Wiper,
+Outliner) and status files (every sequence-reading plugin), plus a sequence
+import and the layout fixes the Phase B verification found. Three new files
+in `static/` -- `directions.js`, `monitor.js`, `import.js` -- loaded before
+`app.js` and checked in `missingDependency()`, like factory.js and
+envelopes.js (they touch app.js's names only inside functions); one new
+read-only endpoint in `server.py`.
+
+### Directions mode (`directions.js`)
+
+- **Stored in the plugins' own shape.** Each project carries
+  `directions: [ { slice, wiper, outliner } ]` in `ChaserProjects.json`,
+  holding only slices with at least one non-auto value, canonical spellings
+  (`normaliseDirections()`: the parser's wider spellings such as `"Mirror V"`
+  are read back as `mirror-v`; first entry per slice wins; all-auto dropped).
+  `pluginPayload()` copies it into every derived file. Format and parser
+  rules: `../Wiper/CLAUDE.md` → "Per slice: Auto, or the `directions` key".
+- **The key is ABSENT when every slice is Auto**, not `[]`. A project that
+  never set a direction writes byte-for-byte the file it wrote before, so an
+  upgrade shows nothing pending in Hold and the plugins' "no key ->
+  byte-identical" guarantee holds without depending on how they treat `[]`.
+- **By slice name**, like `hiddenSlices`: Refresh never touches the list, a
+  slice that disappears keeps its entry, names the wall does not have are
+  ignored by the plugins. `activeViewObject()` returns null in this mode (as
+  in Pixelmap): a direction is the same in every view, and hidden-in-All
+  slices are dashed and unclickable because the plugins drop them.
+- **Auto is drawn as the plugin derives it**, dashed and dimmer; set values
+  solid. `wiperExtent()` is `wipe::SliceExtent()` line for line (winding
+  normalised by swapping v1/v3 when the signed area is negative) and
+  `wiperResolved()` is `ResolveBaseDirection()`; `outlinerResolved()` is
+  OutlinerPlugin.cpp's rule (mean of the 4-vertex centres over All, ±1 px =
+  mirrored). Verified: the editor's Auto equals the compiled C++ on all 91
+  quads tried (every slice of every scratch project, plus synthetic rotated,
+  reversed-winding and square ones) -- `scratchpad/phaseCD/parser/`.
+  HalaTivoli's pillars really are rotated 90° in the XML: Auto on them runs
+  *down the screen* along their own U, and an explicit "down" runs across.
+  That looked like a bug on first sight and is exactly the plugin's frame.
+- **Glyphs**: Wiper is a straight arrow along the slice's U or V (mirror: two
+  arrows out of a centre bar); Outliner is a run around an inset copy of the
+  quad from `v0` (the dot), clockwise on screen by the same signed-area test
+  the shader uses. A slice whose inset is under 7 px gets no Outliner glyph at
+  that zoom rather than a smear; the hover tag, the panel readout and the list
+  still say it. Arrows are ink, never a signal colour: a direction is not lit,
+  live, held or selected. Selection is cyan as everywhere.
+- **Editing**: click cycles the target plugin's value (Wiper: auto → right →
+  down → left → up → mirror-h → mirror-v; Outliner: auto → cw → ccw →
+  mirrored). **Clicking a slice inside a selection of several moves the whole
+  selection to the clicked slice's next value** -- cycling each would leave a
+  box in as many states as it has slices. ⇧-click / box / list rows select;
+  ⌃-click is left to the contextmenu handler (a Mac right-click). Right-click
+  opens an in-page two-column menu (`openDirectionMenu`), acting on the
+  selection when the slice is in it. Selection and the Wiper/Outliner toggle
+  are navigation (localStorage for the toggle), never saved or undone.
+- **One write path**: every edit is `setSliceDirections()` + one
+  `scheduleSave()` -- one undo step however many slices, the never-loaded
+  guard, Live/Hold.
+
+### Monitor (`monitor.js`, `GET /api/status`)
+
+- **Read-only end to end**: no write path, not in the document, not in undo.
+  Polled every 500 ms only while `document.visibilityState` is visible
+  (`visibilitychange` stops and restarts it); a server without the endpoint
+  (404, an older process) is retried every 10 s and the count says *Off*.
+- **Server** (`read_live_status()`): basename-only inside
+  `Preferences/ChaserStatus/`, dotfiles skipped (the plugins write
+  `.<name>.tmp` and rename), files over 64 KB, symlinks and malformed JSON
+  skipped, only documented keys with their documented types passed on (each
+  plugin writes a different subset). Under 5 s old = **live**; older with a
+  live pid (`os.kill(pid, 0)`) = **idle** (in the composition, not rendered --
+  a plugin only writes from ProcessOpenGL), listed dimmed with its age; older
+  with a dead pid = left by a crashed Resolume and **deleted** -- only then,
+  and only a file named exactly `<plugin>-<pid>-<instance>.json` with that pid
+  inside. `ensure_status_dir()` creates `ChaserStatus/` at server start when
+  Preferences exists, so the plugins' one-time mkdir never moves the
+  Preferences mtime (which re-lists every Project dropdown) mid-show.
+  `liveGeometry` is the file the live output really reads
+  (`resolve_geometry_path`, cached on the pointer's mtime).
+- **Mismatch** (amber *Check*, the "not yet / out of date" meaning *Source
+  changed* already has): the instance's project resolved (`""` = Active =
+  `publishedProject`, which in Hold may not be the open one); its
+  `geometryFile` basename vs the project's `source` (or the live geometry for
+  a live-sourced project); its `slices` vs the snapshot, accepted against the
+  whole snapshot *or* All-minus-hidden because which one a plugin counts is
+  its business. A plugin with no `project` field (Delayer) is never flagged.
+- **Playhead**: instances on the open project's current sequence with no
+  Pattern over it put an inner ring in the focus ink on that step's slices
+  (`STAGE.playhead`, `drawMonitorPlayhead`) and a 3 px ink bar under that step
+  cell. **No hue on purpose**: it is a position, not a state -- phosphor is
+  lit, cyan selected, red/amber belong to the band. It differs from the edit
+  step in shape (ring + bar under vs inverted cell + notch above). In Hold the
+  instance plays the *published* steps, which may differ from what is drawn.
+- Tested against hand-written status files in the scratch HOME
+  (`scratchpad/phaseCD/feeder.py`: live Chaser/Outliner/Random/Sampler, an
+  idle Wiper with a live pid, a dead-pid Bumper -- reaped -- a malformed Tiler
+  file and a dotfile, both skipped).
+
+### Import (`import.js`)
+
+`⋯` → *Import from another project…* in the Sequences sidebar. `planImport()`
+re-resolves each step with `resolveStepFromAnchors()` against this wall --
+**bounds of the whole layout** (what the anchors were normalised against when
+captured) but **candidates only from All minus hidden**: an import landing on a
+big hidden backdrop slice would light nothing (found on HalaTivoli, whose
+hidden *Left*/*Right* cover the wall). Remap deliberately still resolves over
+every slice: on its own wall a step that lights a now-hidden slice is still
+the user's choice. A sequence or step without usable anchors keeps the names
+this wall has; a sequence that would place nothing is left out and reported.
+The dialog shows, per sequence, *by position / by slice name, N not placed /
+left out: reason*, and a preview canvas of this wall with the focused
+sequence's slices numbered by their first step. Commit is one `scheduleSave()`
+= one undo step; names go through the same uniquify rule (`Foo 2`); Factory
+settings are dropped (their grid belonged to the other wall); every imported
+sequence is re-anchored to this wall (`captureAnchors`). The plan is computed
+again at commit, so an edit made while the dialog was open is respected.
+
+### Layout fixes
+
+- **The step strip has the transport row to itself.** The preview fields
+  (BPM, rate, Echoes, Envelope, Sustain, Release) moved into a popover opening
+  upward from a summary button (`#previewMenu`; IDs unchanged, so every
+  binding still works) that shows the tempo and the envelope at a glance.
+  Visible step cells, measured headless: 1440 × 900 17 (all 17 of the
+  sequence; 18 fit), 1280 × 800 16, 1060 × 800 11, 900 × 600 9 -- were 8 / 6 /
+  ~2.5 / 1.
+- **Row actions overlay** the right end of a sequence / envelope row on hover
+  (absolute, with a fade into the row's ground) instead of taking 104 px from
+  the name in the flow; at ≤1180 px the count drops its "steps" word. Names
+  are untruncated at rest at 1060 and 900 (measured with a long name plus the
+  off-view stamp).
+- **Factory**: core settings (Sequence, Start from, Direction, Block, Modulo)
+  stay visible; Flip / Mirror / Ping-pong / Shuffle sit under **More**
+  (`<details>`, open state per viewer in localStorage) whose summary counts
+  how many are on, so closing it never hides an active setting. Flip / Mirror
+  X|Y are `.toggle-btn`s with a tick box drawn in front of the axis; the old
+  sunken `.seg` well read as two text fields and is gone from the CSS.
+- **Overwrite is destructive.** `isDestructiveLabel()` (dialog.js) adds
+  `Overwrite…` and `Export N, overwrite K` to Delete / Clear / Replace: danger
+  outline, Cancel focused; the export dialog re-evaluates it when the version
+  tick flips the label. And **Enter on a focused Cancel now answers Cancel
+  explicitly** in the key handler: it used to rely on the button's own
+  activation, and a synthetic Enter (the Chrome automation tool, possibly
+  assistive tech) arrived without the keypress, so the dialog just stayed
+  open. Checked in Chrome: Enter on the Overwrite dialog closes it, nothing
+  written.
+
+### Verification
+
+- `scratchpad/pmtest/regress.js` §F (153 checks in all, green): the
+  never-loaded guard over every new write path (direction set / cycle / reset,
+  import commit and dialog -- zero POSTs, zero beacons), payload shape and the
+  absent key, normalisation, one undo step each, selection cycling, Auto ==
+  the C++ rules, Hold/Publish, directions surviving a Refresh that moves
+  slices, import by position / name / left out / never onto a hidden slice,
+  Monitor lines, mismatches and playhead, and that the Monitor never writes.
+- A derived file written by the editor (`ChaserSequences - HalaTivoli.json`,
+  8 entries) parsed by the real `Wiper/src/DirectionsParser.cpp`
+  (`scratchpad/phaseCD/parser/rt.cpp`): every entry back exactly; Wiper's
+  shared `SequenceFileParser` still parses the same file (10 sequences, 4
+  hidden); a `č` name (Python's `ensure_ascii`) decodes to `Leva č`.
+- Scratch HOME `scratchpad/edhomeCD`, server on 8794 only; real files' md5 +
+  mtime identical before and after. Headless CDP captures
+  (`scratchpad/phaseCD/cdp/capture.mjs`, `interact.mjs` with real mouse
+  events) at 1440 × 900, 1280 × 800, 1060 × 800 and 900 × 600: no sideways
+  overflow in any mode. Chrome (extension): real right-click menu, ⌘Z, and the
+  Overwrite dialog. The impeccable detector reports nothing on the static
+  files or the running page.
+
+### Final verification notes (after Phases C/D)
+
+Corrections and additions from the last independent Chrome pass (fixes are in
+the code; `regress.js` is now 154 checks):
+
+- **An instance the Monitor flags "Differs" draws no playhead.** Its step index
+  belongs to a different wall (another geometry file or slice count), so a
+  ring on this wall's slices would point at the wrong panels.
+- **Import preview numbers every slice**, thin ones included (ink on a dark
+  halo, drawn after all slices). An empty source sequence reads "empty,
+  imported as it is", not "by slice name".
+- **Undo/redo also returns you to the sequence and step where the edit
+  happened** (`restoreUndoEntry`) — the current step itself is not an undoable
+  edit. Known rough edge: undoing an import or a new sequence lands on the last
+  sequence, because the entry records the position after the selection moved.
+- **Directions:** the "N set" count is per plugin target (Wiper or Outliner),
+  a list row is a selection toggle while a plain canvas click cycles the value
+  (⇧ selects), and slice names are deliberately not drawn in this mode (hover
+  tag only) — the "Names" setting has no effect here. `directions` is absent
+  from the **derived** files when every slice is Auto; the project file keeps
+  `directions: []`.

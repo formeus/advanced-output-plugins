@@ -72,7 +72,7 @@ drifted before assuming anything architectural.
 
 - **Sequence entry 0 is `All Slices`, and it means gate = 1.0.** Chaser with
   no sequence selected lights nothing; an outliner with no sequence must
-  outline *everything* (the real product's `View: All`). That inverted default
+  outline *everything*. That inverted default
   is deliberate — don't "fix" it to match Chaser. It also means
   `userSequenceIndices` is offset by one from the dropdown index.
 - **No `Scaling` param.** Mask/Fill/Stretch is about how clip content maps
@@ -89,6 +89,235 @@ drifted before assuming anything architectural.
   not the same case, don't unify them.)
 - **`Speed` is a free-running rate in loops/second off `SharedClock`, added
   to `Phase`.** It is deliberately *not* a multiplier on Phase — see below.
+
+## View: which slices this instance works on
+
+`View` is parameter **1**, right after `Project` — the user accepted that it
+shifts every later index by one more (an older composition comes back one slot
+out of place, as when `Project` was added). Entry 0 is **`All`** = every slice
+minus the editor's `hiddenSlices`, i.e. exactly what Outliner drew before views
+existed. Entries 1..N are the custom `"views"` the editor writes into the
+sequence file (`{name, slices}`; `slices` = the slices *visible* in that view).
+
+- **A custom view is the whole world for that instance.** Only its slices are
+  outlined, and only they are uploaded, so only they take part in the
+  first-match-wins hit test — a slice that sits under another one in `All`
+  becomes reachable in a view that leaves the top one out (same mechanism as
+  `hiddenSlices`).
+- **A view is NOT filtered by `hiddenSlices`.** It is an explicit list, and
+  hiding the big full-stage slice in `All` while giving it a view of its own is
+  exactly the setup views make possible.
+- **Per-slice values are keyed so a slice looks the same in every view.** The
+  key is the slice's position in `All` (file order minus hidden), so in `All`
+  it is the old index `i` and nothing changes; a slice only in a view (hidden
+  in `All`) gets a key past the end of `All`, by file order. The wall centre
+  (left/right direction, `Fan`) is measured over `All` too, not over the view.
+  Consequences worth knowing before "fixing" them: `Odd/Even` alternates by
+  the slice's place in the whole wall, not within the view, and `Fan` ripples
+  out from the wall's centre even in a one-sided view. Changing either would
+  make a slice change look when you switch view mid-show.
+- **An empty view draws nothing.** With `SliceCount 0` the shader passes the
+  clip through (the right failure mode when no slices loaded at all); for an
+  empty or unmatched view that would flash the whole clip onto the wall, so the
+  plugin uploads one column with an inside-out bounding box instead, which
+  every pixel rejects.
+- **Pinned by NAME, same rules as Sequence.** `selectedViewName` is
+  authoritative, `""` means `All` (so a custom view literally named "All" stays
+  distinct). A placeholder-only list (missing or half-written file, or a
+  project without views) draws `All` but keeps the remembered name; a view
+  deleted in the editor falls back to `All`, logged. `Project`'s setter
+  reloads the file before `View`'s saved index is applied, so a restored
+  composition resolves `View` against the right project's list.
+- `"envelopes"` are parsed (the parser is the shared verbatim copy) but nothing
+  in Outliner plays them yet.
+
+Verified without Resolume by driving the **real plugin class** (constructor →
+setters by name → `InitGL` → `ProcessOpenGL` into an FBO) against a fake
+`$HOME`, so the pre-change build and this one render through the identical
+path: `All` is **byte-identical** to the pre-change build with and without a
+hidden slice and with a pattern gating it, views draw nothing outside their
+slices, and inside them every pixel equals the `All` render.
+
+## Mode: Pixel / Filled
+
+`Mode` is parameter **8**, right before `Width`, with `Fill` at **10** right
+after it — inserting both shifted every later index by two (the user accepted
+it, same trade as Project and View; an older composition comes back with
+everything from Width on two slots out of place). Current table: Mode 8,
+Width 9, Fill 10, Color 11–14, Feather 15, Glow 16, 2nd Edge 17, Inner Color
+18–21, Inner Opacity 22, Animate 23 … Effect Speed 44.
+
+- **Pixel** is the old behaviour, untouched: a stroke `Width` px wide on every
+  slice. Byte-identical to the pre-change build in every combination tested.
+- **Filled**: the stroke is `Fill × inset` wide, where the **inset** is the
+  slice's own largest distance from its boundary (the radius of the biggest
+  circle that fits). So one slider fills every slice to the same *fraction* of
+  the way in — at `Fill 1` every slice is solid right to its centre, a 24 px
+  strip and a 500 px panel alike. That is the point: no `Width` can do it on a
+  mixed wall, because any Width that fills the strips is a thin ring on the
+  panels.
+- **The inset is solved exactly in C++, once per reparse** (`SliceInset`, a
+  closed-form LP: the optimum has 3 of the 4 edge constraints tight, so try the
+  4 triples and keep the best feasible one), and uploaded as a 5th texture row.
+  Not "half the shorter side": that is wrong on a rotated slice and meaningless
+  on a trapezoid. The shader's `d` is exactly `min()` of the 4 edge-line
+  distances, so `d <= inset` for every pixel and `Fill 1` covers the slice with
+  no epsilon needed.
+- **Width is hidden in Filled and Fill in Pixel** (`SetParamVisibility`,
+  `raiseEvent=true`, same rule as Chaser's Sustain/Release under an envelope).
+  Not yet confirmed in Resolume that the panel hides them live; if it doesn't,
+  the idle one simply does nothing.
+- **`Fill` defaults to 1**, so switching Mode to Filled looks filled at once.
+
+How the rest behaves in Filled (all rendered and looked at, see below):
+
+- **Feather / Glow** stay in pixels and soften the stroke's inner edge, as in
+  Pixel. At `Fill 1` there is no inner edge left, so they do nothing.
+- **2nd Edge** is still stroke–gap–stroke of width `w`, and `w` now scales
+  with the slice, so the second stroke only fits while `Fill` is below about
+  0.4. Above that it runs past the centre and disappears — by `Fill 1` the
+  first stroke is the whole slice anyway. Documented, not "fixed".
+- **Animate** keeps working and looks good: each interior pixel takes the
+  perimeter coordinate of its nearest edge, so the travelling line becomes a
+  wedge sweeping round the filled slice.
+- **Effects** (Rays / Side To Side / Up & Down / Chaser / Rainbow) colour the
+  filled area exactly as they colour a stroke.
+- **Inner Color / Inner Opacity / Show Original** apply to what the stroke
+  leaves uncovered, i.e. less and less as Fill grows, and nothing at `Fill 1`.
+
+Verified on a synthetic asymmetric wall with a 1600×24 strip, two rotated
+slices (one with reversed winding), a trapezoid, a 60 px square and a nested
+slice. An independent Python check (first-match ownership, `d` at the pixel
+centre, brute-force inset) found: at `Fill 1` every owned pixel of all 9 slices
+is alpha 255; at `0.25` and `0.5` the lit/unlit boundary sits at
+`Fill × inset + 0.5` px (the smoothstep midpoint) to within a pixel on every
+slice; zero lit pixels outside all slices at every Fill.
+
+## Per-slice directions (`directions` key)
+
+The derived plugin file (`ChaserSequences.json` and every
+`ChaserSequences - <name>.json`) may carry an optional top-level key, the same
+one Wiper reads — the format is defined once, in `../Wiper/CLAUDE.md` →
+"Per slice: Auto, or the `directions` key":
+
+```json
+"directions": [ { "slice": "Slice 1", "wiper": "…", "outliner": "auto|cw|ccw|mirrored" } ]
+```
+
+Outliner reads only `"outliner"`. It changes **which way the animated line
+travels**, nothing else (stroke, gate, Fan/Randomise offsets, effects are
+untouched):
+
+- **auto** (also: key missing, slice not listed, unknown or non-string value)
+  — today's rule, unchanged: right of the wall centre clockwise, left
+  counter-clockwise, within 1 px of the centre mirrored.
+- **cw / ccw** — clockwise / counter-clockwise **on screen**, whatever the
+  XML's winding (the shader's winding normalisation makes `t` run clockwise),
+  rotation included.
+- **mirrored** — two lines leave the start point together, one each way, and
+  meet on the opposite side of the perimeter (`t = 0.5`). Same drawing as
+  Auto's centred slice.
+
+**How it composes with the panel toggles.** A directions entry replaces only
+the *base* direction, in the encoding the shader already had (`+1` cw, `-1`
+ccw, `0` mirrored, row 2 `.y` of `SliceData`); `Flip Direction` and `Odd/Even`
+then negate it exactly as before, i.e. they combine as **XOR**: cw + Flip runs
+ccw, cw + Flip + an odd slice key runs cw again. **Flip and Odd/Even do
+nothing to a mirrored slice** (−0 is 0) — it already runs both ways, and that
+is what Auto's centred slice has always done under Flip. Wiper's mirror-v/h
+reverses to edges → centre under Flip; Outliner's mirrored doesn't converge
+the other way. Adding that would be new shader behaviour, and it would also
+change Auto's centred slices under Flip, so it was left out.
+
+The start point stays `v0`, the slice's first XML vertex (top-left of an
+unrotated slice). The reference says Outliner's line "always starts at the top
+of the slice"; for an unrotated slice that is the same corner, for a rotated
+one it is whichever vertex Resolume wrote first. Not changed here because it
+would move every existing composition's line.
+
+Mechanics, all in `ProcessOpenGL` / `ReloadSequenceFileIfChanged`:
+
+- Parsed by `src/DirectionsParser.{h,cpp}`, a **byte-identical copy of
+  Wiper's** (md5 equal), on exactly the sequence file's mtime gate, right after
+  `ParseSequenceFile` — one editor save changes sequences and directions in the
+  same frame. `SequenceFileParser` is untouched and stays identical to
+  Chaser's; it already skips unknown keys.
+- Only non-auto entries are kept, in a name → direction hash map. An older file
+  leaves it empty and the per-slice loop never looks a name up. A broken
+  (half-written) file, a deleted file and a removed key all empty it → Auto.
+- Names match the XML's UTF-8 names with `\uXXXX` fully decoded (the
+  DirectionsParser does that; the shared SequenceFileParser does not — see
+  `../Wiper/CLAUDE.md`). The load log line now ends "…, N slice direction(s)
+  from <file>"; an entry naming a slice that isn't on the wall is silently
+  unused.
+- The direction is per **slice name**, so it is the same in every View, like
+  the slice's key.
+- No shader change was needed: the shader already drew `dir` +1 / −1 / 0.
+  The change is C++ only, so loading it means restarting Resolume (a rebuilt
+  bundle is not reloaded by re-adding the effect); after that, editing the key
+  is live like any sequence edit.
+
+Verified without Resolume (real plugin class, fake `$HOME`, pre-change build
+vs this one):
+
+- **No `directions` key → byte-identical** to the pre-change build: 80/80
+  renders across the Phase B walls (with/without a hidden slice, gated, every
+  view), the Filled wall, Pixel and Filled, every Effect (Effect Speed and Speed
+  pinned to 0), Flip with and without Odd/Even. A key holding only auto /
+  unknown-slice / bad-value entries is byte-identical too.
+- On a wall with left/right/centre slices, a 30° and a 90° rotated slice and a
+  reversed-winding rotated one, measured against geometry computed
+  independently (perimeter coordinate walked clockwise on screen from `v0`;
+  head = brightest pixels; motion = the head's angle around the slice centre
+  between Phase 0.20 and 0.23): cw puts the head at `t = Phase` with the tail
+  behind it and moves clockwise, ccw at `t = 1 − Phase` moving
+  counter-clockwise, mirrored shows two heads at `Phase` and `1 − Phase`
+  moving apart — on every slice, rotated and reversed included. cw and ccw
+  brightness profiles along the perimeter are reflections `t → 1 − t` of each
+  other.
+- Full-frame byte equalities: all-cw + Flip = all-ccw; all-ccw + Flip =
+  all-cw; all-mirrored + Flip = all-mirrored + Odd/Even = all-mirrored; all-cw +
+  Odd/Even = a file with even keys cw and odd keys ccw; all-cw + Odd/Even +
+  Flip = all-ccw + Odd/Even. A mixed file matches the uniform renders pixel for
+  pixel inside each slice, and nothing is lit outside the slices.
+- Reload: the key is picked up, edited, removed and the file deleted live on
+  the mtime gate; an unchanged mtime does not reparse; `"Leva \u010d"` matches
+  the UTF-8 name.
+
+## 1024 slices, and keeping the frame cheap at that size
+
+`kMaxSlices` is **1024** (was 256), the same cap as Chaser. The texture is
+1024 × 5 RGBA32F; `InitGL` reads `GL_MAX_TEXTURE_SIZE` (16384 on the M3 Pro,
+and GL 4.1 core guarantees at least that) and caps to it if a driver ever
+reports less. Slices past the cap are dropped in file order **and logged**,
+once per distinct count (`Outliner: 1100 visible slices, only the first 1024
+…`), for `All` and for a custom view alike — a silent cut reads as "these
+slices are broken".
+
+What made 1024 slices expensive was CPU, not GPU, and all of it was string
+and list scanning per frame. Measured at 960–1024 slices (16-step sequence
+lighting half the wall, Echoes 8, 64 hidden slices):
+
+| | before | after |
+|---|---|---|
+| All + sequence | 4.2 ms/frame | 0.13 ms |
+| a 924-slice view | 5.7 ms | 0.18 ms |
+
+- The gate loop asked "is slice X in step N" against the step's name list —
+  now a hash set per step, built once per sequence reparse
+  (`RebuildStepSets`, same fix as Chaser).
+- The hidden filter and the view's name test are hash-set lookups, and the
+  view path's "where is this slice in All" was a linear search per slice
+  (O(N²)); it is now an index built in the same pass.
+- `QuadArea` and the inset are cached per reparse
+  (`RebuildSliceGeometryCache`); the column sort used to recompute the area
+  twice per comparison. `ProcessOpenGL` rebuilds the cache if its size ever
+  disagrees with the slice list, so a stale cache can't be indexed.
+
+The GPU side is ~9 ms/frame for a full 1920×1080 frame covered by ~1000 slices
+(every pixel walks the bounding-box rejects of every slice). That is the next
+cost if a 1000-slice wall is ever real — a coarse screen-space grid of slice
+lists would be the fix — but it is not new: the per-pixel loop is unchanged.
 
 ## Moving the line: two routes, both seamless at the loop point
 
@@ -168,8 +397,9 @@ how you reach a wrong conclusion confidently.
 ## Parameter notes
 
 - **`Feather` does not disappear when `Animate` is on**, unlike the real
-  product. FFGL 2.x has no conditional parameter visibility; the param is
-  simply inert in that mode. Don't chase this as a bug.
+  product. It is simply inert in that mode; don't chase this as a bug. (FFGL
+  2.x *does* have `SetParamVisibility` — Width/Fill use it — so hiding Feather
+  is possible if it is ever asked for.)
 - **Ranges were tuned down once, after the user reported "prevelik range".**
   `Feather` is 0–64 px (was 256, which washes a 10 px stroke out entirely
   well before the slider's midpoint), and `Fan` spreads by at most *half* a
@@ -177,7 +407,25 @@ how you reach a wrong conclusion confidently.
   indistinguishable from the bottom and all the visible change was crammed
   into the first few percent). When a control "has too much range" here, the
   question to ask is what fraction of the slider produces visible change —
-  not what the number says.
+  not what the number says. **Part of that complaint was a bug, not a range:**
+  every ranged param (Width, Feather, Speed, Count, Effect Cycles, Effect
+  Speed, Echoes) was `Denormalize`d although the host already sends real
+  units, so a Feather reading "2" was 128 px and a fresh instance started at
+  Count 8 / Effect Cycles 16. Fixed with `AddRangedParam` (root `CLAUDE.md` →
+  "`SetParamRange` means the parameter speaks REAL units"). Re-judge any range
+  complaint from before that fix with the fix in place before shrinking a range
+  further.
+- **`Count` and `Effect Cycles` are sliders, rounded where consumed.** Both
+  were integer steppers. `Effect Cycles` is now rounded before it reaches the
+  shader, which it never was: Chaser wave and Rainbow multiply the perimeter
+  position by it and Rotating Rays the angle, and both coordinates jump from 1
+  back to 0 somewhere on the slice, so a fractional value leaves a hard colour
+  seam there.
+- **Slices upload smallest-quad-first, but per-slice values stay in file
+  order.** The Randomise hash, Odd/Even and fan are keyed on the file-order
+  key (the slice's position in `All`, see "View"); only the texture columns are
+  permuted (`columnOrder`), so nested slices become reachable without changing
+  how any saved composition looks.
 - **Colors are `FF_TYPE_HUE/SATURATION/BRIGHTNESS/ALPHA`, four consecutive
   params each** — the only combination Resolume renders as its native
   single-swatch picker. See `src/ColorParam.h` (copied from SliceEdge).
@@ -187,6 +435,7 @@ how you reach a wrong conclusion confidently.
   `Inner Color` gives solid coloured slices with outlines on top.
 - **`2nd Edge`** is a concentric second stroke one gap further in: stroke,
   gap, stroke, each of width `Width`, so it is centred at `d = 2.5 * Width`.
+  In Filled mode the same with `Fill × inset` (see "Mode: Pixel / Filled").
 - **`Glow` is a single-pass approximation**, same as SliceEdge: it widens the
   band's outer falloff, it is not a real blur pass. If a stronger glow is
   wanted, a real blur pass is the documented next step, not a bigger falloff
@@ -195,11 +444,15 @@ how you reach a wrong conclusion confidently.
 ## Deliberate verbatim copies
 
 `src/ScreenSetupParser.{h,cpp}` and `src/SequenceFileParser.{h,cpp}` are
-copied from `../Chaser/`, `src/ColorParam.h` and `src/SharedClock.{h,cpp}`
-from `../SliceEdge/`, and the effect functions in `shaders/outliner.frag` from
-`../SliceEdge/shaders/edge.frag`. No shared library — same confirmed choice as
+copied from `../Chaser/`, `src/DirectionsParser.{h,cpp}` from `../Wiper/`
+(byte-identical — a fix to it goes into both copies), `src/ColorParam.h` and
+`src/SharedClock.{h,cpp}` from `../SliceEdge/`, and the effect functions in
+`shaders/outliner.frag` from `../SliceEdge/shaders/edge.frag`. No shared library — same confirmed choice as
 Bumper/Random (see `../Bumper/CLAUDE.md` for why). **A fix to the
 ScreenSetup parsing now has to be applied to four copies**, not three.
+`src/SequenceFileParser.{h,cpp}` is kept **byte-identical** to Chaser's,
+including the `"views"`/`"envelopes"` parsing it gained with View — take
+Chaser's copy verbatim rather than editing this one.
 
 **tinyxml2 is vendored differently here**, and that is not an oversight.
 `Chaser/`, `Bumper/` and `Random/` each carry it as their own git submodule;
@@ -235,6 +488,35 @@ rounds of reasoning, and this does the same thing without needing the user.
 Worth rebuilding that harness if geometry is ever in doubt: an offscreen
 `CGLCreateContext` + FBO + the same `SliceData` upload the plugin does, dumped
 to raw RGBA and turned into a PNG. No Resolume, no GUI.
+
+Since View, the harness drives the **real plugin class** (constructor →
+setters *by name* → `InitGL` → `ProcessOpenGL` into an FBO) against a fake
+`$HOME`, so an old and a new build render through the identical path even when
+their parameter indices differ. Two traps worth knowing before trusting an
+"old vs new" diff:
+
+- **`Effect Speed` defaults to 1 and runs off the shared wall clock**, so any
+  render with an Effect on differs from run to run. Pin `Effect Speed=0` (or
+  `Speed=0` for Animate) before comparing bytes; otherwise a correct build
+  "fails" at random.
+- A harness that fills `allSlicesFromFile` directly must call
+  `RebuildSliceGeometryCache()` (or let `ProcessOpenGL`'s size guard do it).
+
+## Monitor status file (Phase D5)
+
+Writes `~/Documents/Resolume Arena/Preferences/ChaserStatus/Outliner-<pid>-<instance>.json`
+from `ProcessOpenGL` at most once a second and deletes it in the destructor,
+for the Sequence Editor's monitor. Dropdowns are reported as the labels
+Resolume shows. Fields: project, view, sequence, pattern, step, stepIndex, stepCount (0/0 when Sequence is `All Slices`), slices (the drawn set, i.e. the view), geometryFile. **No `envelope`** — Outliner plays none.
+
+Rules (subfolder only, so Preferences' mtime moves at most once, on the
+first mkdir, and the Project dropdown is not re-listed; ≤1 write/s; atomic; locale-free numbers; never
+throws) and the verification: `../Chaser/CLAUDE.md` → "Monitor status files".
+`src/StatusWriter.h` is a byte-identical, header-only copy of Chaser's.
+
+**Release by default (Phase D5).** `CMakeLists.txt` sets `CMAKE_BUILD_TYPE` to
+`Release` when none is given; until then this bundle was built at `-O0`. See
+`../Chaser/CLAUDE.md` → "Builds are Release by default".
 
 ## Communication norms
 

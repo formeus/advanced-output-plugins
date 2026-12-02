@@ -1,10 +1,13 @@
 #pragma once
 #include <FFGLSDK.h>
 #include <filesystem>
+#include <mutex>
 #include <string>
+#include <unordered_set>
 #include <vector>
 #include "ScreenSetupParser.h"
 #include "SequenceFileParser.h"
+#include "StatusWriter.h"
 
 // Reads Resolume's Advanced Output ScreenSetup XML directly from disk (the
 // same file Resolume itself keeps up to date -- there is no live FFGL/
@@ -15,7 +18,8 @@
 //
 // Deliberately a *pure sequence player*, exactly like the real Hybrid
 // Constructs Chaser plugin: the only controls are Scaling, Sequence, Step,
-// Echoes, Sustain, Release, in one flat list with no parameter groups.
+// Echoes, Sustain, Release (+ Project, Pattern and Envelope, added since),
+// in one flat list with no parameter groups.
 // Everything else (algorithmic Patterns, Screen Filter, path overrides,
 // On/Off Opacity...) was removed on request -- see Chaser/CLAUDE.md.
 // Blend Mode and Opacity come from Resolume itself, not from this plugin.
@@ -36,9 +40,20 @@ public:
 	FFResult SetTextParameter( unsigned int index, const char* value ) override;
 
 private:
+	// SetParamInfo + SetParamRange for a parameter that speaks real units.
+	void AddRangedParam( unsigned int index, const char* name, float defaultValue, float lo, float hi );
 	void ReloadScreensetupIfChanged();
 	void ReloadSequenceFileIfChanged();
+	// Rebuilds cachedStepSets from cachedSequences.
+	void RebuildStepSets();
 	void UpdateSequenceDropdownIfChanged();
+	// Envelope dropdown: "Linear" + the curves authored in the editor.
+	void UpdateEnvelopeDropdownIfChanged();
+	// Sustain/Release only mean something under Linear; hidden otherwise.
+	void UpdateFadeParamVisibility();
+	// The selected curve, or nullptr for Linear (also when the selection
+	// doesn't resolve, e.g. the file is momentarily unreadable).
+	const ChaserEnvelope* SelectedEnvelope() const;
 	// Keeps the Project dropdown in step with the files the editor writes.
 	void UpdateProjectDropdownIfChanged();
 	static std::string ResolveScreensetupPath();
@@ -56,10 +71,6 @@ private:
 	GLuint sliceDataTexture = 0;
 
 	// -- The complete visible parameter set, in panel order --
-	// 0=Mask, 1=Fill, 2=Stretch. Only Mask is implemented; Fill/Stretch
-	// currently render identically to it (they need a per-slice projective
-	// UV remap into each rotated InputRect quad -- deliberately deferred).
-	// Default Fill matches the real product's documented default.
 	// Which editor project this instance reads. 0 = "Active (editor)", i.e.
 	// plain ChaserSequences.json -- what every instance did before projects
 	// were selectable, so an untouched dropdown behaves exactly as before.
@@ -68,7 +79,14 @@ private:
 	int         projectIndex = 0;
 	std::string selectedProjectName;
 
-	int scaling = 1;
+	// 0=Mask, 1=Fill, 2=Stretch (shader: ScaledSample). Defaults to MASK, not
+	// the reference product's Fill: Resolume stores a parameter in the .avc
+	// only when it differs from the declared default, and several of the
+	// user's saved instances carry no Scaling entry at all -- they take
+	// whatever this default is. While Fill rendered as Mask the old default
+	// of 1 was harmless; with Fill real, keeping it would have re-projected
+	// the whole clip into every slice of those saved shows on load.
+	int scaling = 0;
 	// Index into the dynamically-populated Sequence option list (rebuilt
 	// from ChaserSequences.json at runtime; Resolume renders it as buttons
 	// when there are few sequences and as a dropdown when there are many).
@@ -80,9 +98,12 @@ private:
 	// BPM Sync/Timeline/FFT plays exactly one pass through the sequence
 	// however many steps it has.
 	float step = 0.0f;
-	int   echoes  = 0;   // keep each step visible for 1+Echoes steps
+	float echoes  = 0.0f;// hold each step visible for this many extra steps (fractional; slider)
 	float sustain = 0.2f;// fraction of the window held fully visible
 	float release = 0.8f;// fraction of the window by which the fade reaches 0
+	// 0 = Linear (Sustain/Release); 1..N = the Nth envelope in the file.
+	// Pinned by NAME across a rebuild like Sequence; empty name = Linear.
+	int envelopeIndex = 0;
 
 	// Logged once per instance on the first rendered frame. Cheap, and the
 	// only way to see what the plugin actually sees at render time --
@@ -126,12 +147,24 @@ private:
 	// excluded from the shader's hit test, so an overlapping slice
 	// underneath a hidden one becomes reachable.
 	std::vector< std::string >     hiddenSliceNames;
+	// cachedSequences' steps again, each as a hash set of slice names, so
+	// the per-frame gate loop is a lookup rather than a string scan at 1024
+	// slices. Parallel to cachedSequences; rebuilt by RebuildStepSets().
+	std::vector< std::vector< std::unordered_set< std::string > > > cachedStepSets;
+	// The visible-slice count last reported as over kMaxSlices (0 = not
+	// truncated), so the truncation is logged once, not every frame.
+	size_t                          lastTruncatedFrom = 0;
 	// Two dropdowns over one flat sequence list: the generated patterns and
 	// the user's own. The index vectors map a dropdown position back to a
 	// slot in cachedSequences, so neither dropdown has to care where its
 	// entries sit in the file.
 	std::vector< std::string >      lastDropdownNames;// avoids redundant SetParamElements calls
 	std::string                     lastSelectedSequenceName;// preserves selection by name across a rebuild
+	// Fade curves from the same file ("envelopes"), in file order, so
+	// Envelope dropdown entry i is cachedEnvelopes[ i - 1 ].
+	std::vector< ChaserEnvelope >   cachedEnvelopes;
+	std::vector< std::string >      lastEnvelopeDropdownNames;
+	std::string                     lastSelectedEnvelopeName;
 
 	// -- Project list cache. Gated on the Preferences directory's mtime,
 	// which moves when a project file appears or disappears, so the dropdown
@@ -143,4 +176,18 @@ private:
 	std::vector< std::string >      lastPatternDropdownNames;
 	std::string                     lastSelectedPatternName;
 	std::vector< size_t >           patternSequenceIndices;
+
+	// The Sequence Editor's monitor file (ChaserStatus/), rewritten at most
+	// once a second from ProcessOpenGL and removed with the instance.
+	StatusWriter status;
+
+	// Resolume calls the parameter setters on its own threads ("Input
+	// Controller" for a dropdown click, MIDI, OSC) while ProcessOpenGL runs on
+	// the render thread. The Project setter reloads the sequence file and so
+	// rebuilds the same containers ProcessOpenGL is walking; unguarded, the two
+	// freed the same vector at once and took Arena down (Delayer crash,
+	// 2026-12-02). Every setter and ProcessOpenGL hold this. Recursive because
+	// UpdateProjectDropdownIfChanged calls SetFloatParameter from inside
+	// ProcessOpenGL.
+	std::recursive_mutex stateMutex;
 };

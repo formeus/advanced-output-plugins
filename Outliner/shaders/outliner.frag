@@ -16,11 +16,13 @@
 //     see its perimeterCoordinate()).
 //   * per-slice animation offsets -- precomputed once per frame in C++.
 //
-// SliceData layout -- width = slice count, height = 4, RGBA32F:
+// SliceData layout -- width = slice count (up to 1024), height = 5, RGBA32F:
 //   row 0: (x0, y0, x1, y1)                    InputRect vertices 0 and 1
 //   row 1: (x2, y2, x3, y3)                    InputRect vertices 2 and 3
 //   row 2: (gate, dir, fanOffset, randOffset)  resolved in OutlinerPlugin.cpp
 //   row 3: (minX, minY, maxX, maxY)            bounding box, cheap reject only
+//   row 4: (inset, -, -, -)                    largest boundary distance inside
+//                                              the slice (SliceInset), for Filled
 // A texture rather than uniform arrays because uniform arrays blew past the
 // hardware's 4096 fragment-uniform-component limit and silently refused to
 // link -- see ../src/OutlinerPlugin.cpp.
@@ -31,6 +33,10 @@ uniform int SliceCount;
 uniform sampler2D SliceData;
 
 uniform float WidthPx;
+// Mode: 0 = Pixel (stroke WidthPx wide), 1 = Filled (stroke Fill x the slice's
+// own inset, so Fill 1 reaches the centre of every slice whatever its size).
+uniform float FillMode;
+uniform float Fill;
 uniform float FeatherPx;
 uniform float Glow;
 uniform float SecondEdge;
@@ -222,7 +228,7 @@ void main()
 			v2   = b.xy;
 			v3   = b.zw;
 			anim = texelFetch( SliceData, ivec2( i, 2 ), 0 );
-			break;// first-match-wins; slices aren't expected to overlap
+			break;// first-match-wins; the plugin uploads slices smallest-quad-first so a nested slice wins inside itself
 		}
 	}
 
@@ -278,13 +284,24 @@ void main()
 	// at typical Width/Glow settings and costs no extra passes).
 	float falloff = mix( 1.0, 24.0, clamp( Glow, 0.0, 1.0 ) );
 	float w       = max( WidthPx, 0.001 );
+	// Filled: the stroke width is measured per slice. The inset is the largest
+	// d any pixel of this slice can have (solved exactly in C++), so at Fill 1
+	// every pixel has d <= w and band1 is 1 across the whole slice -- filled
+	// right to its centre on a 40 px strip and a 900 px panel alike. Only the
+	// hit slice's texel is read, after the loop, like everything else here.
+	if( FillMode > 0.5 )
+		w = max( Fill * texelFetch( SliceData, ivec2( hit, 4 ), 0 ).x, 0.001 );
 
 	// d is measured inward from the boundary, so the stroke is ALWAYS on the
 	// inside -- the documented behaviour, and the reason neighbouring slices
 	// can never be bled onto. Feather extends the fade further inward.
 	float band1 = 1.0 - smoothstep( w, w + FeatherPx + falloff, d );
 	// 2nd Edge is a concentric second stroke one gap further in: stroke, gap,
-	// stroke, each of width w, so it is centred at d = 2.5w.
+	// stroke, each of width w, so it is centred at d = 2.5w. In Filled mode w
+	// scales with the slice, so stroke+gap+stroke only fits inside it while
+	// Fill is below about 0.4; above that the second stroke runs past the
+	// centre and only the first one is left -- by Fill 1 that one is the whole
+	// slice anyway.
 	float band2 = SecondEdge * ( 1.0 - smoothstep( w * 0.5 - 1.0, w * 0.5 + falloff, abs( d - 2.5 * w ) ) );
 
 	float stroke = clamp( band1 + band2, 0.0, 1.0 );

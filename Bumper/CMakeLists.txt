@@ -1,6 +1,16 @@
 cmake_minimum_required(VERSION 3.21)
 project(Bumper CXX)
 
+# Default to an optimised build. With no CMAKE_BUILD_TYPE a single-config
+# generator (Makefiles, Ninja) compiles with no -O flag at all, i.e. -O0 --
+# which is how every plugin here was built, render loop included, until this
+# was noticed. Only a default: -DCMAKE_BUILD_TYPE=Debug still wins, and
+# multi-config generators (Xcode) pick per build instead.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type (default Release)" FORCE)
+    set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS Debug Release RelWithDebInfo MinSizeRel)
+endif()
+
 if(NOT APPLE)
     message(FATAL_ERROR "Bumper currently only targets macOS (FFGL .bundle build).")
 endif()
@@ -25,6 +35,7 @@ add_library(Bumper MODULE
     src/ScreenSetupParser.cpp
     src/SequenceFileParser.h
     src/SequenceFileParser.cpp
+    src/StatusWriter.h
     vendor/tinyxml2/tinyxml2.h
     vendor/tinyxml2/tinyxml2.cpp
 )

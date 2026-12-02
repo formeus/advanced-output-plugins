@@ -3,17 +3,20 @@
 #include <chrono>
 #include <deque>
 #include <filesystem>
+#include <mutex>
 #include <random>
 #include <string>
 #include <utility>
 #include <vector>
 #include "ScreenSetupParser.h"
 #include "SequenceFileParser.h"
+#include "StatusWriter.h"
 
 // Sibling of Chaser (see ../Chaser/CLAUDE.md for the shared "read Advanced
 // Output XML from disk, one instance covers the whole wall" architecture).
-// Random has no Sequence/Pattern concept at all: it periodically reshuffles
-// a random subset of the slice list and chases those. Same flat,
+// Random has no Sequence/Pattern concept at all: it picks a random subset of
+// the slice list -- every Speed interval in Auto, on each Next in Manual --
+// and fades each pick out on its own. Same flat,
 // group-free panel as its siblings; Blend Mode and Opacity come from
 // Resolume itself.
 //
@@ -34,11 +37,24 @@ public:
 	float GetFloatParameter( unsigned int index ) override;
 
 private:
+	// SetParamInfo + SetParamRange for a parameter that speaks real units.
+	void AddRangedParam( unsigned int index, const char* name, float defaultValue, float lo, float hi );
 	void ReloadScreensetupIfChanged();
 	// Random has no sequences of its own, but it still reads the sequence
 	// JSON for its "hiddenSlices" list so a slice hidden in the editor is
-	// hidden for every plugin, not just the sequence-driven ones.
+	// hidden for every plugin, not just the sequence-driven ones -- and, since
+	// Phase B, for the editor's "views" and "envelopes" too.
 	void ReloadHiddenSlicesIfChanged();
+	// View dropdown: "All" + the views authored in the editor.
+	void UpdateViewDropdownIfChanged();
+	// The selected view, or nullptr for "All" (also when it doesn't resolve).
+	const ChaserView* SelectedView() const;
+	// Envelope dropdown: "Linear" + the editor's curves -- same as Chaser's.
+	void UpdateEnvelopeDropdownIfChanged();
+	// Sustain/Release only mean something under Linear; hidden otherwise.
+	void UpdateFadeParamVisibility();
+	// The selected curve, or nullptr for Linear.
+	const ChaserEnvelope* SelectedEnvelope() const;
 	static std::string ResolveScreensetupPath();
 	// Not static any more: which sequence file this instance reads depends
 	// on the Project dropdown.
@@ -69,17 +85,34 @@ private:
 	long long                  lastProjectDirStamp   = 0;
 	bool                       projectDirCheckedOnce = false;
 
-	int   scaling   = 1;// 0=Mask, 1=Fill, 2=Stretch (Fill/Stretch behave as Mask for now)
-	int   maxSlices = 4;// 1..7, further capped at runtime to min(maxSlices, 7, totalSlots/2)
+	// 0 = "All" (every slice minus hiddenSlices); 1..N = the Nth view in the
+	// file. Pinned by NAME across a rebuild; empty name = All.
+	int   viewIndex = 0;
+	// 0=Mask, 1=Fill, 2=Stretch (shader: ScaledSample). Defaults to MASK, not
+	// the reference product's Fill: Resolume stores a parameter in the .avc
+	// only when it differs from the declared default, and several of the
+	// user's saved instances carry no Scaling entry at all -- they take
+	// whatever this default is. While Fill rendered as Mask the old default
+	// of 1 was harmless; with Fill real, keeping it would have re-projected
+	// the whole clip into every slice of those saved shows on load.
+	int   scaling   = 0;
+	float maxSlices = 4.0f;// 1..32 slider, raw; rounded and further capped at runtime to min(maxSlices, totalSlots/2)
+	int   mode      = 0;   // 0 = Auto (reshuffle every Speed interval), 1 = Manual (only on Next)
 	float speed     = 0.5f;// normalized -> reshuffle interval (inverted: higher = faster)
-	int   echoes    = 0;
+	float echoes    = 0.0f;// hold each selection visible for this many extra intervals (fractional; slider)
 	float sustain   = 0.2f;
 	float release   = 0.8f;
+	// 0 = Linear (Sustain/Release); 1..N = the Nth envelope in the file.
+	// Pinned by NAME across a rebuild; empty name = Linear.
+	int   envelopeIndex = 0;
 
 	// -- Reshuffle state (internal, instance-local) --
 	std::mt19937                          rng{ std::random_device{}() };
 	std::chrono::steady_clock::time_point lastShuffleTime{ std::chrono::steady_clock::now() };
-	std::deque< std::pair< std::vector< std::string >, std::chrono::steady_clock::time_point > > selectionHistory;// most-recent-first
+	std::deque< std::pair< std::vector< std::string >, std::chrono::steady_clock::time_point > > selectionHistory;// most-recent-first, pruned by age
+	// Next presses not yet turned into selections, in press order. The
+	// setter only records them: picking needs the frame's filtered slice list.
+	std::vector< std::chrono::steady_clock::time_point > pendingNextPresses;
 
 	// -- ScreenSetup XML cache (mtime-gated; also loaded in the constructor
 	// so the slice list exists before the first rendered frame) --
@@ -102,4 +135,34 @@ private:
 	bool                            lastSequenceReadable = false;
 	bool                            sequenceCheckedOnce  = false;
 	std::vector< std::string >      hiddenSliceNames;
+	// Views and fade curves from the same file, in file order: dropdown
+	// entry i is cached*[ i - 1 ] for both.
+	std::vector< ChaserView >       cachedViews;
+	std::vector< std::string >      lastViewDropdownNames;
+	std::string                     lastSelectedViewName;
+	std::vector< ChaserEnvelope >   cachedEnvelopes;
+	std::vector< std::string >      lastEnvelopeDropdownNames;
+	std::string                     lastSelectedEnvelopeName;
+	// Which view was last reported as matching no loaded slice, so that
+	// warning is logged once per view rather than once per frame.
+	std::string                     lastEmptyViewWarned;
+	// Visible-slice count last reported as over the texture's width (0 = not
+	// truncated), so the truncation is logged once, not every frame.
+	size_t                          lastTruncatedFrom = 0;
+
+	// The Sequence Editor's monitor file (ChaserStatus/), rewritten at most
+	// once a second from ProcessOpenGL and removed with the instance.
+	// selectionsMade is its only reason to exist: a tick the monitor can see.
+	StatusWriter status;
+
+	// Resolume calls the parameter setters on its own threads ("Input
+	// Controller" for a dropdown click, MIDI, OSC) while ProcessOpenGL runs on
+	// the render thread. The Project setter reloads the sequence file and so
+	// rebuilds the same containers ProcessOpenGL is walking; unguarded, the two
+	// freed the same vector at once and took Arena down (Delayer crash,
+	// 2026-12-02). Every setter and ProcessOpenGL hold this. Recursive because
+	// UpdateProjectDropdownIfChanged calls SetFloatParameter from inside
+	// ProcessOpenGL.
+	std::recursive_mutex stateMutex;
+	long long    selectionsMade = 0;
 };

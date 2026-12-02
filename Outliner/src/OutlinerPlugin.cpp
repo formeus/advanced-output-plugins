@@ -7,6 +7,9 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 using namespace ffglex;
@@ -22,43 +25,63 @@ namespace
 // after it -- an instance in an older composition comes back one slot out of
 // place and needs setting once. The user's call, over appending Project to the
 // bottom of the panel where it doesn't belong.
+// View comes right after it, for the same reason and at the same price: which
+// part of the wall is the next thing you pick, and inserting it at 1 shifted
+// every later index by one more (accepted by the user, as with Project).
 constexpr unsigned int PT_PROJECT  = 0;
-constexpr unsigned int PT_PATTERN  = 1;
-constexpr unsigned int PT_SEQUENCE = 2;
-constexpr unsigned int PT_STEP     = 3;
-constexpr unsigned int PT_ECHOES   = 4;
-constexpr unsigned int PT_SUSTAIN  = 5;
-constexpr unsigned int PT_RELEASE  = 6;
+constexpr unsigned int PT_VIEW     = 1;
+constexpr unsigned int PT_PATTERN  = 2;
+constexpr unsigned int PT_SEQUENCE = 3;
+constexpr unsigned int PT_STEP     = 4;
+constexpr unsigned int PT_ECHOES   = 5;
+constexpr unsigned int PT_SUSTAIN  = 6;
+constexpr unsigned int PT_RELEASE  = 7;
 
-constexpr unsigned int PT_WIDTH         = 7;
-constexpr unsigned int PT_COLOR_H       = 8;// +1 S, +2 B, +3 A
-constexpr unsigned int PT_FEATHER       = 12;
-constexpr unsigned int PT_GLOW          = 13;
-constexpr unsigned int PT_SECOND_EDGE   = 14;
-constexpr unsigned int PT_INNER_H       = 15;// +1 S, +2 B, +3 A
-constexpr unsigned int PT_INNER_OPACITY = 19;
+// Mode (Pixel / Filled) sits right before Width, the control it reinterprets,
+// with Fill right after it: inserting both at 8 shifted every later index by
+// two (accepted by the user, same trade as Project and View -- an Outliner in
+// an older composition comes back with everything from Width on two slots out
+// of place and needs setting once).
+constexpr unsigned int PT_MODE          = 8;
+constexpr unsigned int PT_WIDTH         = 9;
+constexpr unsigned int PT_FILL          = 10;
+constexpr unsigned int PT_COLOR_H       = 11;// +1 S, +2 B, +3 A
+constexpr unsigned int PT_FEATHER       = 15;
+constexpr unsigned int PT_GLOW          = 16;
+constexpr unsigned int PT_SECOND_EDGE   = 17;
+constexpr unsigned int PT_INNER_H       = 18;// +1 S, +2 B, +3 A
+constexpr unsigned int PT_INNER_OPACITY = 22;
 
-constexpr unsigned int PT_ANIMATE        = 20;
-constexpr unsigned int PT_PHASE          = 21;
-constexpr unsigned int PT_ANIM_SPEED     = 22;
-constexpr unsigned int PT_FAN            = 23;
-constexpr unsigned int PT_RANDOMISE      = 24;
-constexpr unsigned int PT_LENGTH         = 25;
-constexpr unsigned int PT_COUNT          = 26;
-constexpr unsigned int PT_ODD_EVEN       = 27;
-constexpr unsigned int PT_FLIP_DIRECTION = 28;
+constexpr unsigned int PT_ANIMATE        = 23;
+constexpr unsigned int PT_PHASE          = 24;
+constexpr unsigned int PT_ANIM_SPEED     = 25;
+constexpr unsigned int PT_FAN            = 26;
+constexpr unsigned int PT_RANDOMISE      = 27;
+constexpr unsigned int PT_LENGTH         = 28;
+constexpr unsigned int PT_COUNT          = 29;
+constexpr unsigned int PT_ODD_EVEN       = 30;
+constexpr unsigned int PT_FLIP_DIRECTION = 31;
 
-constexpr unsigned int PT_SHOW_ORIGINAL = 29;
+constexpr unsigned int PT_SHOW_ORIGINAL = 32;
 
-constexpr unsigned int PT_EFFECT_TYPE   = 30;
-constexpr unsigned int PT_SYMMETRY      = 31;
-constexpr unsigned int PT_EFFECT1_H     = 32;// +1 S, +2 B, +3 A
-constexpr unsigned int PT_EFFECT2_H     = 36;// +1 S, +2 B, +3 A
-constexpr unsigned int PT_EFFECT_CYCLES = 40;
-constexpr unsigned int PT_EFFECT_SPEED  = 41;
+constexpr unsigned int PT_EFFECT_TYPE   = 33;
+constexpr unsigned int PT_SYMMETRY      = 34;
+constexpr unsigned int PT_EFFECT1_H     = 35;// +1 S, +2 B, +3 A
+constexpr unsigned int PT_EFFECT2_H     = 39;// +1 S, +2 B, +3 A
+constexpr unsigned int PT_EFFECT_CYCLES = 43;
+constexpr unsigned int PT_EFFECT_SPEED  = 44;
+
+// Mode values. Pixel = the stroke is Width pixels wide on every slice, exactly
+// what Outliner always did. Filled = the stroke is Fill x the slice's own inset
+// (see SliceInset), so one slider fills every slice to the same FRACTION of
+// the way to its centre whatever its size -- at Fill 1 the whole slice.
+constexpr int kModePixel  = 0;
+constexpr int kModeFilled = 1;
 
 constexpr float kEchoesMin = 0.0f;
-constexpr float kEchoesMax = 32.0f;
+// FF_TYPE_STANDARD slider, fractional, range 0-8 -- see Chaser's ChaserPlugin.cpp
+// for why (FF_TYPE_INTEGER draws as an un-draggable -/+ stepper in Resolume).
+constexpr float kEchoesMax = 8.0f;
 
 constexpr float kWidthMinPx   = 0.0f;
 constexpr float kWidthMaxPx   = 64.0f;
@@ -86,23 +109,23 @@ constexpr float kEffectCyclesMax = 16.0f;
 constexpr float kEffectSpeedMin  = 0.0f;
 constexpr float kEffectSpeedMax  = 4.0f;
 
-// Sized against the user's real LED wall (~80 slices) with headroom; also
-// sizes the SliceData texture.
-constexpr size_t kMaxSlices = 256;
+// How many slices one instance draws: the width of the SliceData texture
+// (one column per slice). Was 256, sized against the user's ~80-slice wall;
+// raised to 1024 for big pixel-mapped walls (Phase C, same cap as Chaser).
+// The texture is 1024 x 5 RGBA32F = 80 KB, and OpenGL 4.1 core guarantees
+// GL_MAX_TEXTURE_SIZE >= 16384 (the M3 Pro reports 16384); InitGL still checks
+// and logs it. Anything past the cap is dropped -- and logged, see
+// ProcessOpenGL: a silent cut reads as "these slices are broken".
+constexpr size_t kMaxSlices = 1024;
+
+// Rows of the SliceData texture -- see shaders/outliner.frag for the layout.
+constexpr GLsizei kSliceDataRows = 5;
 
 // A slice whose centre is within this many pixels of the wall's centre X
 // counts as "exactly in the center" and gets the documented mirrored
 // treatment (both directions drawn) rather than an arbitrary left/right pick.
 constexpr float kCentreEpsPx = 1.0f;
 
-float Normalize( float value, float lo, float hi )
-{
-	return ( value - lo ) / ( hi - lo );
-}
-float Denormalize( float t, float lo, float hi )
-{
-	return lo + t * ( hi - lo );
-}
 int RoundToInt( float value )
 {
 	return static_cast< int >( value + 0.5f );
@@ -156,14 +179,108 @@ std::string LoadShaderFile( const char* filename )
 
 const char kGLSLVersion[] = "#version 410 core\n";
 
-bool IsSliceActiveInStep( const std::vector< std::vector< std::string > >& stepList, int step, const std::string& sliceName )
+// "Is slice X lit in step N", against the step as a hash set built once per
+// sequence reparse (OutlinerPlugin::RebuildStepSets). The per-frame gate loop
+// asks it up to slices x (Echoes window) times a frame; against the plain name
+// list that was a linear string scan, and at 1024 slices with a 16-step
+// sequence lighting half the wall and Echoes 8 it was most of the plugin's
+// 4 ms of CPU per frame. Same fix as Chaser's StepContains.
+bool IsSliceActiveInStep( const std::vector< std::unordered_set< std::string > >& stepSets, int step, const std::string& sliceName )
 {
-	if( stepList.empty() || step < 0 || step >= static_cast< int >( stepList.size() ) )
+	if( step < 0 || step >= static_cast< int >( stepSets.size() ) )
 		return false;
-	for( const std::string& name : stepList[ step ] )
-		if( name == sliceName )
-			return true;
-	return false;
+	return stepSets[ static_cast< size_t >( step ) ].count( sliceName ) != 0;
+}
+
+// Shoelace formula on the real (possibly rotated) quad -- never the bbox,
+// same rule as everywhere else this repo does point-in-slice work. Used to
+// order the SliceData columns so a smaller slice nested inside a bigger one
+// (e.g. three concentric squares) is checked -- and wins -- before the bigger
+// one in outliner.frag's first-match-wins loop. Copied from Chaser.
+float QuadArea( const SliceInfo& s )
+{
+	const float xs[ 4 ] = { s.x0, s.x1, s.x2, s.x3 };
+	const float ys[ 4 ] = { s.y0, s.y1, s.y2, s.y3 };
+	float       sum      = 0.0f;
+	for( int i = 0; i < 4; ++i )
+	{
+		const int next = ( i + 1 ) % 4;
+		sum += xs[ i ] * ys[ next ] - xs[ next ] * ys[ i ];
+	}
+	return std::fabs( sum ) * 0.5f;
+}
+
+// The slice's INSET: the largest distance from its boundary that any point
+// inside it reaches, i.e. the radius of the biggest circle that fits in the
+// quad. It is what "the centre" means for Filled mode: the shader's d is
+// exactly min() of the 4 edge-line distances, so a stroke Inset pixels wide
+// covers every pixel of the slice and Fill * Inset stops the same fraction of
+// the way in on a 40 px strip and on a 900 px panel alike. Not half the
+// shorter bbox side -- on a rotated slice that is wrong, and on a trapezoid
+// there is no "shorter side".
+//
+// Exact, by linear programming in closed form: maximise r subject to
+// n_i . p + c_i >= r for the 4 inward edge normals. The optimum sits where 3
+// of the constraints are tight, so try all 4 triples, solve each 3x3 system,
+// keep the feasible ones and take the largest r. A rectangle's optimum is a
+// whole segment of centres (two parallel pairs), which the triple through one
+// parallel pair finds just the same. Computed once per reparse, not per frame.
+float SliceInset( const SliceInfo& s )
+{
+	const double xs[ 4 ] = { s.x0, s.x1, s.x2, s.x3 };
+	const double ys[ 4 ] = { s.y0, s.y1, s.y2, s.y3 };
+	double       area2  = 0.0;
+	for( int i = 0; i < 4; ++i )
+		area2 += xs[ i ] * ys[ ( i + 1 ) % 4 ] - xs[ ( i + 1 ) % 4 ] * ys[ i ];
+	if( std::fabs( area2 ) < 1e-9 )
+		return 0.0f;
+	const double orient = area2 > 0.0 ? 1.0 : -1.0;
+
+	// Inward unit normal n and offset c of each edge line: n . p + c is the
+	// signed distance of p from the line, positive inside.
+	double nx[ 4 ], ny[ 4 ], c[ 4 ];
+	bool   valid[ 4 ];
+	for( int i = 0; i < 4; ++i )
+	{
+		const int    j   = ( i + 1 ) % 4;
+		const double ex  = xs[ j ] - xs[ i ], ey = ys[ j ] - ys[ i ];
+		const double len = std::sqrt( ex * ex + ey * ey );
+		valid[ i ]       = len > 1e-9;
+		nx[ i ]          = valid[ i ] ? orient * -ey / len : 0.0;
+		ny[ i ]          = valid[ i ] ? orient * ex / len : 0.0;
+		c[ i ]           = -( nx[ i ] * xs[ i ] + ny[ i ] * ys[ i ] );
+	}
+
+	double best = 0.0;
+	for( int skip = 0; skip < 4; ++skip )
+	{
+		int t[ 3 ], k = 0;
+		for( int i = 0; i < 4; ++i )
+			if( i != skip )
+				t[ k++ ] = i;
+		if( !valid[ t[ 0 ] ] || !valid[ t[ 1 ] ] || !valid[ t[ 2 ] ] )
+			continue;
+		// Rows (nx, ny, -1) . (px, py, r) = -c, by Cramer's rule.
+		auto det3 = []( double a, double b, double cc, double d, double e, double f, double g, double h, double i ) {
+			return a * ( e * i - f * h ) - b * ( d * i - f * g ) + cc * ( d * h - e * g );
+		};
+		const double a0 = nx[ t[ 0 ] ], b0 = ny[ t[ 0 ] ], r0 = -c[ t[ 0 ] ];
+		const double a1 = nx[ t[ 1 ] ], b1 = ny[ t[ 1 ] ], r1 = -c[ t[ 1 ] ];
+		const double a2 = nx[ t[ 2 ] ], b2 = ny[ t[ 2 ] ], r2 = -c[ t[ 2 ] ];
+		const double det = det3( a0, b0, -1.0, a1, b1, -1.0, a2, b2, -1.0 );
+		if( std::fabs( det ) < 1e-12 )
+			continue;
+		const double px = det3( r0, b0, -1.0, r1, b1, -1.0, r2, b2, -1.0 ) / det;
+		const double py = det3( a0, r0, -1.0, a1, r1, -1.0, a2, r2, -1.0 ) / det;
+		const double r  = det3( a0, b0, r0, a1, b1, r1, a2, b2, r2 ) / det;
+		if( r <= best )
+			continue;
+		// Feasible only if the fourth line is at least r away too.
+		if( valid[ skip ] && nx[ skip ] * px + ny[ skip ] * py + c[ skip ] < r - 1e-6 * ( 1.0 + r ) )
+			continue;
+		best = r;
+	}
+	return static_cast< float >( best );
 }
 
 }// namespace
@@ -171,7 +288,7 @@ bool IsSliceActiveInStep( const std::vector< std::vector< std::string > >& stepL
 static CFFGLPluginInfo PluginInfo(
 	PluginFactory< OutlinerPlugin >,
 	"OTLN",                                                                                  // Plugin unique ID (max 4 chars)
-	"Outliner",                                                                              // Plugin name
+	"Planet 6 Outline",                                                                              // Plugin name (16 chars max, FFGL PluginInfoStruct)
 	2,                                                                                       // API major version
 	1,                                                                                       // API minor version
 	1,                                                                                       // Plugin major version
@@ -180,6 +297,32 @@ static CFFGLPluginInfo PluginInfo(
 	"Outlines your Advanced Output slices, with animated lines running around each perimeter",// Description
 	"github.com/gregorkunc/resolume_plugin"                                                  // About
 );
+
+// A parameter with SetParamRange speaks REAL units with the host in both
+// directions: Resolume shows the declared default, sends that same number to
+// SetFloatParameter and expects GetFloatParameter to hand it back -- it does
+// NOT send 0..1. Proven on the user's own saved compositions: Outliner's
+// Echoes is stored as e.g. 1.18 (a normalised value never exceeds 1), and
+// Count/Effect Cycles are stored as value 1 against a declared default of 0 --
+// the old Normalize( 1, 1, 8 ) = 0 default, clamped up to the range's 1 by the
+// host and then Denormalize'd, so a freshly added Outliner started with Count
+// 8 and Effect Cycles 16. Same pattern as Chaser's and ColorGrade's
+// AddRangedParam; see the root CLAUDE.md.
+void OutlinerPlugin::AddRangedParam( unsigned int index, const char* name, float defaultValue, float lo, float hi )
+{
+	SetParamInfo( index, name, FF_TYPE_STANDARD, defaultValue );
+
+	// CFFGLPluginManager::SetParamInfo clamps a FF_TYPE_STANDARD default into
+	// 0..1; writing defaultFloatVal afterwards is the SDK's own workaround.
+	if( defaultValue < 0.0f || defaultValue > 1.0f )
+	{
+		ParamInfo* info = FindParamInfo( index );
+		if( info != nullptr )
+			info->defaultFloatVal = defaultValue;
+	}
+
+	SetParamRange( index, lo, hi );
+}
 
 OutlinerPlugin::OutlinerPlugin()
 {
@@ -194,6 +337,14 @@ OutlinerPlugin::OutlinerPlugin()
 	SetParamInfo( PT_PROJECT, "Project", FF_TYPE_OPTION, static_cast< float >( projectIndex ) );
 	SetParamElements( PT_PROJECT, { "Active (editor)" }, { 0.0f }, false );
 
+	// Which part of the wall this instance outlines. Entry 0 is always "All"
+	// = every slice minus hiddenSlices, exactly what every instance did before
+	// views existed, so an untouched dropdown changes nothing. Entries 1..N
+	// are the custom views the editor writes into the sequence file, rebuilt
+	// at runtime and pinned by name like Sequence.
+	SetParamInfo( PT_VIEW, "View", FF_TYPE_OPTION, static_cast< float >( viewIndex ) );
+	SetParamElements( PT_VIEW, { "All" }, { 0.0f }, false );
+
 	// -- Sequence gating, same two-dropdown split as Chaser --
 	SetParamInfo( PT_PATTERN, "Pattern", FF_TYPE_OPTION, static_cast< float >( patternIndex ) );
 	SetParamElements( PT_PATTERN, { "Off" }, { 0.0f }, false );
@@ -203,20 +354,33 @@ OutlinerPlugin::OutlinerPlugin()
 
 	SetParamInfo( PT_STEP, "Step", FF_TYPE_STANDARD, step );
 
-	SetParamInfo( PT_ECHOES, "Echoes", FF_TYPE_INTEGER, Normalize( static_cast< float >( echoes ), kEchoesMin, kEchoesMax ) );
-	SetParamRange( PT_ECHOES, kEchoesMin, kEchoesMax );
+	AddRangedParam( PT_ECHOES, "Echoes", echoes, kEchoesMin, kEchoesMax );
 
 	SetParamInfo( PT_SUSTAIN, "Sustain", FF_TYPE_STANDARD, sustain );
 	SetParamInfo( PT_RELEASE, "Release", FF_TYPE_STANDARD, release );
 
 	// -- Outline look --
-	SetParamInfo( PT_WIDTH, "Width", FF_TYPE_STANDARD, Normalize( widthPx, kWidthMinPx, kWidthMaxPx ) );
-	SetParamRange( PT_WIDTH, kWidthMinPx, kWidthMaxPx );
+	// Pixel = a stroke Width pixels wide on every slice (what Outliner always
+	// did). Filled = a stroke that grows inward by Fill, measured per slice, so
+	// Fill 1 fills every slice right to its centre whatever its size -- one
+	// slider for a wall mixing 40 px strips and 900 px panels, which Width
+	// can't do (any Width that fills the strips is a thin ring on the panels).
+	SetParamInfo( PT_MODE, "Mode", FF_TYPE_OPTION, static_cast< float >( fillMode ) );
+	SetParamElements( PT_MODE, { "Pixel", "Filled" }, { static_cast< float >( kModePixel ), static_cast< float >( kModeFilled ) }, false );
+
+	AddRangedParam( PT_WIDTH, "Width", widthPx, kWidthMinPx, kWidthMaxPx );
+
+	// A fraction of the slice's own inset, 0..1 -- declared with
+	// AddRangedParam like every other ranged param so the host's real value is
+	// what is stored and handed back.
+	AddRangedParam( PT_FILL, "Fill", fill, 0.0f, 1.0f );
+	// Only one of Width / Fill does anything in a given mode, and a live slider
+	// that changes nothing reads as broken -- so the other one is hidden.
+	UpdateWidthFillVisibility( false );
 
 	RegisterColorParam( PT_COLOR_H, "Color", outlineColor );
 
-	SetParamInfo( PT_FEATHER, "Feather", FF_TYPE_STANDARD, Normalize( featherPx, kFeatherMinPx, kFeatherMaxPx ) );
-	SetParamRange( PT_FEATHER, kFeatherMinPx, kFeatherMaxPx );
+	AddRangedParam( PT_FEATHER, "Feather", featherPx, kFeatherMinPx, kFeatherMaxPx );
 
 	SetParamInfo( PT_GLOW, "Glow", FF_TYPE_STANDARD, glow );
 	SetParamInfo( PT_SECOND_EDGE, "2nd Edge", FF_TYPE_BOOLEAN, secondEdge ? 1.0f : 0.0f );
@@ -228,15 +392,16 @@ OutlinerPlugin::OutlinerPlugin()
 	SetParamInfo( PT_ANIMATE, "Animate", FF_TYPE_BOOLEAN, animate ? 1.0f : 0.0f );
 	SetParamInfo( PT_PHASE, "Phase", FF_TYPE_STANDARD, phase );
 
-	SetParamInfo( PT_ANIM_SPEED, "Speed", FF_TYPE_STANDARD, Normalize( animSpeed, kAnimSpeedMin, kAnimSpeedMax ) );
-	SetParamRange( PT_ANIM_SPEED, kAnimSpeedMin, kAnimSpeedMax );
+	AddRangedParam( PT_ANIM_SPEED, "Speed", animSpeed, kAnimSpeedMin, kAnimSpeedMax );
 
 	SetParamInfo( PT_FAN, "Fan", FF_TYPE_STANDARD, fan );
 	SetParamInfo( PT_RANDOMISE, "Randomise", FF_TYPE_STANDARD, randomise );
 	SetParamInfo( PT_LENGTH, "Length", FF_TYPE_STANDARD, lineLength );
 
-	SetParamInfo( PT_COUNT, "Count", FF_TYPE_INTEGER, Normalize( static_cast< float >( lineCount ), kCountMin, kCountMax ) );
-	SetParamRange( PT_COUNT, kCountMin, kCountMax );
+	// A slider, not FF_TYPE_INTEGER: Resolume draws an integer param as a -/+
+	// stepper you cannot drag, which the user already rejected for Echoes.
+	// Rounded to a whole line count in ProcessOpenGL.
+	AddRangedParam( PT_COUNT, "Count", lineCount, kCountMin, kCountMax );
 
 	SetParamInfo( PT_ODD_EVEN, "Odd/Even", FF_TYPE_BOOLEAN, oddEven ? 1.0f : 0.0f );
 	SetParamInfo( PT_FLIP_DIRECTION, "Flip Direction", FF_TYPE_BOOLEAN, flipDirection ? 1.0f : 0.0f );
@@ -252,11 +417,11 @@ OutlinerPlugin::OutlinerPlugin()
 	RegisterColorParam( PT_EFFECT1_H, "Effect Color 1", effectColor1 );
 	RegisterColorParam( PT_EFFECT2_H, "Effect Color 2", effectColor2 );
 
-	SetParamInfo( PT_EFFECT_CYCLES, "Effect Cycles", FF_TYPE_INTEGER, Normalize( effectCycles, kEffectCyclesMin, kEffectCyclesMax ) );
-	SetParamRange( PT_EFFECT_CYCLES, kEffectCyclesMin, kEffectCyclesMax );
+	// A slider for the same reason as Count, and rounded the same way before it
+	// reaches the shader -- see ProcessOpenGL for why it must be whole.
+	AddRangedParam( PT_EFFECT_CYCLES, "Effect Cycles", effectCycles, kEffectCyclesMin, kEffectCyclesMax );
 
-	SetParamInfo( PT_EFFECT_SPEED, "Effect Speed", FF_TYPE_STANDARD, Normalize( effectSpeed, kEffectSpeedMin, kEffectSpeedMax ) );
-	SetParamRange( PT_EFFECT_SPEED, kEffectSpeedMin, kEffectSpeedMax );
+	AddRangedParam( PT_EFFECT_SPEED, "Effect Speed", effectSpeed, kEffectSpeedMin, kEffectSpeedMax );
 
 	// Load BOTH files now, at construction, rather than waiting for the first
 	// ProcessOpenGL call -- Resolume only calls ProcessOpenGL while the effect
@@ -273,6 +438,8 @@ OutlinerPlugin::OutlinerPlugin()
 	char buf[ 96 ];
 	std::snprintf( buf, sizeof( buf ), "Outliner: created instance #%d", instanceId );
 	FFGLLog::LogToHost( buf );
+
+	status.Begin( "Outliner", instanceId );
 }
 
 OutlinerPlugin::~OutlinerPlugin()
@@ -283,6 +450,36 @@ OutlinerPlugin::~OutlinerPlugin()
 	char buf[ 96 ];
 	std::snprintf( buf, sizeof( buf ), "Outliner: destroyed instance #%d", instanceId );
 	FFGLLog::LogToHost( buf );
+}
+
+// Width does something only in Pixel mode and Fill only in Filled mode, so the
+// idle one is hidden (the same rule Chaser follows for Sustain/Release under an
+// envelope). SetParamVisibility only flags a pending host event -- no GL, no
+// host call (FFGLPluginManager.cpp) -- so it is safe from inside a setter,
+// including the default push instantiateGL makes before InitGL, and it raises
+// nothing when the state didn't change.
+void OutlinerPlugin::UpdateWidthFillVisibility( bool raiseEvent )
+{
+	const bool filled = fillMode == kModeFilled;
+	SetParamVisibility( PT_WIDTH, !filled, raiseEvent );
+	SetParamVisibility( PT_FILL, filled, raiseEvent );
+}
+
+// cachedStepSets[ i ][ k ] = step k of cachedSequences[ i ] as a hash set.
+// Rebuilt on every reparse (and on the clear when the file goes away), so it
+// can never index a sequence list it wasn't built from.
+void OutlinerPlugin::RebuildStepSets()
+{
+	cachedStepSets.clear();
+	cachedStepSets.reserve( cachedSequences.size() );
+	for( const ChaserSequence& sequence : cachedSequences )
+	{
+		std::vector< std::unordered_set< std::string > > steps;
+		steps.reserve( sequence.steps.size() );
+		for( const std::vector< std::string >& names : sequence.steps )
+			steps.emplace_back( names.begin(), names.end() );
+		cachedStepSets.push_back( std::move( steps ) );
+	}
 }
 
 void OutlinerPlugin::RegisterColorParam( unsigned int baseIndex, const char* label, const HSBAColor& defaultValue )
@@ -399,6 +596,7 @@ void OutlinerPlugin::ReloadScreensetupIfChanged()
 		if( !ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath ) )
 			allSlicesFromFile.clear();
 		lastXmlMTime = currentMTime;
+		RebuildSliceGeometryCache();
 
 		lastGeometryPath = geometryPath;
 		std::error_code geomEc;
@@ -434,12 +632,28 @@ void OutlinerPlugin::ReloadScreensetupIfChanged()
 		// readable logs absolutely nothing, making a bad path indistinguishable
 		// from "loaded fine, just empty."
 		allSlicesFromFile.clear();
+		RebuildSliceGeometryCache();
 		FFGLLog::LogToHost( ( "Outliner: screensetup file NOT readable: " + resolvedPath ).c_str() );
 	}
 
 	lastResolvedXmlPath = resolvedPath;
 	lastXmlReadable     = fileReadable;
 	xmlCheckedOnce      = true;
+}
+
+// Per-slice constants that depend only on the geometry, parallel to
+// allSlicesFromFile: computed once per XML reparse instead of every frame (the
+// inset is four 3x3 solves, the area was being recomputed twice per
+// comparison inside the column sort).
+void OutlinerPlugin::RebuildSliceGeometryCache()
+{
+	sliceAreaFromFile.resize( allSlicesFromFile.size() );
+	sliceInsetFromFile.resize( allSlicesFromFile.size() );
+	for( size_t i = 0; i < allSlicesFromFile.size(); ++i )
+	{
+		sliceAreaFromFile[ i ]  = QuadArea( allSlicesFromFile[ i ] );
+		sliceInsetFromFile[ i ] = SliceInset( allSlicesFromFile[ i ] );
+	}
 }
 
 void OutlinerPlugin::ReloadSequenceFileIfChanged()
@@ -459,21 +673,47 @@ void OutlinerPlugin::ReloadSequenceFileIfChanged()
 
 	if( fileReadable && needsReparse )
 	{
-		if( !ParseSequenceFile( resolvedPath, cachedSequences, hiddenSliceNames ) )
+		if( !ParseSequenceFile( resolvedPath, cachedSequences, hiddenSliceNames, &cachedViews, &cachedEnvelopes ) )
 		{
 			cachedSequences.clear();
 			hiddenSliceNames.clear();
+			cachedViews.clear();
+			cachedEnvelopes.clear();
 		}
 		lastSequenceMTime = currentMTime;
-		FFGLLog::LogToHost( ( "Outliner: loaded " + std::to_string( cachedSequences.size() ) + " sequence(s) from " + resolvedPath ).c_str() );
+		RebuildStepSets();
+		// Per-slice directions live in the same file but are parsed by their own
+		// copy of Wiper's DirectionsParser, so SequenceFileParser stays
+		// byte-identical to Chaser's. Same mtime gate, same moment: an edit in
+		// the editor changes sequences and directions in one frame. A missing
+		// key, a broken file or an "auto" entry all leave the slice on auto.
+		sliceDirections.clear();
+		std::vector< SliceDirection > parsedDirections;
+		ParseDirectionsFile( resolvedPath, parsedDirections );
+		for( const SliceDirection& d : parsedDirections )
+		{
+			if( d.outliner != OutlinerDirection::Auto )
+				sliceDirections.emplace( d.slice, d.outliner );
+		}
+		FFGLLog::LogToHost( ( "Outliner: loaded " + std::to_string( cachedSequences.size() ) + " sequence(s), " +
+		                      std::to_string( cachedViews.size() ) + " view(s), " +
+		                      std::to_string( cachedEnvelopes.size() ) + " envelope(s), " +
+		                      std::to_string( sliceDirections.size() ) + " slice direction(s) from " + resolvedPath )
+		                        .c_str() );
 		UpdateSequenceDropdownIfChanged();
+		UpdateViewDropdownIfChanged();
 	}
 	else if( !fileReadable && ( lastSequenceReadable || !sequenceCheckedOnce ) )
 	{
 		cachedSequences.clear();
 		hiddenSliceNames.clear();
+		cachedViews.clear();
+		cachedEnvelopes.clear();
+		sliceDirections.clear();
+		RebuildStepSets();
 		FFGLLog::LogToHost( ( "Outliner: sequence file NOT readable: " + resolvedPath ).c_str() );
 		UpdateSequenceDropdownIfChanged();
+		UpdateViewDropdownIfChanged();
 	}
 
 	lastResolvedSequencePath = resolvedPath;
@@ -504,6 +744,14 @@ void OutlinerPlugin::UpdateSequenceDropdownIfChanged()
 			userSequenceIndices.push_back( i );
 		}
 	}
+
+	// Taken BEFORE the permanent first entries go in. A list holding only "All
+	// Slices" / "Off" is what a missing, half-written or unparseable file looks
+	// like as well as a genuinely empty project. Neither case may overwrite the
+	// remembered selection, or one bad read would permanently reset
+	// Sequence/Pattern to the first entry even after the file comes back.
+	const bool haveUserSequences = !userNames.empty();
+	const bool havePatterns      = !patternNames.empty();
 
 	// THE difference from Chaser. Chaser's Sequence list is only sequences, and
 	// no selection means nothing lights up. An outliner with no sequence must
@@ -537,8 +785,9 @@ void OutlinerPlugin::UpdateSequenceDropdownIfChanged()
 				break;
 			}
 		}
-		sequenceIndex            = newIndex;
-		lastSelectedSequenceName = userNames[ static_cast< size_t >( newIndex ) ];
+		sequenceIndex = newIndex;
+		if( haveUserSequences )
+			lastSelectedSequenceName = userNames[ static_cast< size_t >( newIndex ) ];
 	}
 
 	if( patternNames != lastPatternDropdownNames )
@@ -558,9 +807,51 @@ void OutlinerPlugin::UpdateSequenceDropdownIfChanged()
 				break;
 			}
 		}
-		patternIndex            = newIndex;
-		lastSelectedPatternName = patternNames[ static_cast< size_t >( newIndex ) ];
+		patternIndex = newIndex;
+		if( havePatterns )
+			lastSelectedPatternName = patternNames[ static_cast< size_t >( newIndex ) ];
 	}
+}
+
+void OutlinerPlugin::UpdateViewDropdownIfChanged()
+{
+	std::vector< std::string > viewNames;
+	for( const ChaserView& view : cachedViews )
+		viewNames.push_back( view.name );
+
+	// Taken BEFORE "All" goes in, same rule as Sequence/Pattern: a list holding
+	// only "All" is also what a missing, half-written or unparseable file looks
+	// like, and that must never overwrite the remembered view -- one bad read
+	// would otherwise drop the instance back to the whole wall for good.
+	const bool haveViews = !viewNames.empty();
+
+	std::vector< std::string > labels = viewNames;
+	labels.insert( labels.begin(), "All" );
+	if( labels == lastViewDropdownNames )
+		return;
+
+	std::vector< float > values( labels.size() );
+	for( size_t i = 0; i < labels.size(); ++i )
+		values[ i ] = static_cast< float >( i );
+	// raiseEvent=true so Resolume refreshes the option list immediately.
+	SetParamElements( PT_VIEW, labels, values, true );
+	lastViewDropdownNames = labels;
+
+	// Pinned by NAME across a rebuild: reordering or adding views in the editor
+	// must not silently swap which part of the wall this instance draws. The
+	// search skips entry 0 -- "All" is selectedViewName == "", never a label.
+	int newIndex = 0;
+	if( !selectedViewName.empty() )
+	{
+		auto hit = std::find( viewNames.begin(), viewNames.end(), selectedViewName );
+		if( hit != viewNames.end() )
+			newIndex = static_cast< int >( std::distance( viewNames.begin(), hit ) ) + 1;
+		else if( haveViews )
+			FFGLLog::LogToHost( ( "Outliner: view '" + selectedViewName + "' is gone, falling back to All" ).c_str() );
+	}
+	viewIndex = newIndex;
+	if( haveViews )
+		selectedViewName = newIndex > 0 ? viewNames[ static_cast< size_t >( newIndex - 1 ) ] : std::string();
 }
 
 FFResult OutlinerPlugin::InitGL( const FFGLViewportStruct* vp )
@@ -593,10 +884,25 @@ FFResult OutlinerPlugin::InitGL( const FFGLViewportStruct* vp )
 		return FF_FAIL;
 	}
 
-	// One RGBA32F texture, kMaxSlices wide and 4 rows tall, holding all slice
-	// geometry, the sequence gate and the per-slice animation offsets (see
-	// shaders/outliner.frag for the layout). NEAREST filtering and texelFetch
-	// mean no interpolation ever touches these values.
+	// One RGBA32F texture, one column per slice and kSliceDataRows rows tall,
+	// holding all slice geometry, the sequence gate, the per-slice animation
+	// offsets and the Filled-mode inset (see shaders/outliner.frag for the
+	// layout). NEAREST filtering and texelFetch mean no interpolation ever
+	// touches these values.
+	//
+	// Normally kMaxSlices wide. GL 4.1 core guarantees GL_MAX_TEXTURE_SIZE >=
+	// 16384, so the clamp below never bites on real hardware -- it is there so a
+	// driver that reports less degrades to fewer slices (logged) instead of a
+	// texture that silently fails to allocate and draws nothing.
+	GLint maxTextureSize = 0;
+	glGetIntegerv( GL_MAX_TEXTURE_SIZE, &maxTextureSize );
+	sliceCapacity = std::min( kMaxSlices, static_cast< size_t >( std::max( maxTextureSize, 1 ) ) );
+	{
+		char buf[ 160 ];
+		std::snprintf( buf, sizeof( buf ), "Outliner: GL_MAX_TEXTURE_SIZE %d -> slice cap %zu%s", maxTextureSize, sliceCapacity,
+		               sliceCapacity < kMaxSlices ? " (BELOW the built-in 1024)" : "" );
+		FFGLLog::LogToHost( buf );
+	}
 	glGenTextures( 1, &sliceDataTexture );
 	glActiveTexture( GL_TEXTURE1 );
 	glBindTexture( GL_TEXTURE_2D, sliceDataTexture );
@@ -604,7 +910,7 @@ FFResult OutlinerPlugin::InitGL( const FFGLViewportStruct* vp )
 	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
 	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
 	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
-	glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA32F, static_cast< GLsizei >( kMaxSlices ), 4, 0, GL_RGBA, GL_FLOAT, nullptr );
+	glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA32F, static_cast< GLsizei >( sliceCapacity ), kSliceDataRows, 0, GL_RGBA, GL_FLOAT, nullptr );
 	glBindTexture( GL_TEXTURE_2D, 0 );
 	glActiveTexture( GL_TEXTURE0 );// hand the context back in its default state
 
@@ -614,6 +920,7 @@ FFResult OutlinerPlugin::InitGL( const FFGLViewportStruct* vp )
 
 FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 {
+	std::lock_guard< std::recursive_mutex > stateLock( stateMutex );
 	if( !loggedProcessEntry )
 	{
 		loggedProcessEntry = true;
@@ -635,20 +942,143 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 	const FFGLTextureStruct& inputTexture = *pGL->inputTextures[ 0 ];
 
-	// Slices hidden in the Sequence Editor are dropped entirely: never
-	// outlined, and excluded from the shader's hit test too, so an overlapping
-	// slice underneath a hidden one becomes reachable.
-	std::vector< const SliceInfo* > visibleSlices;
-	visibleSlices.reserve( allSlicesFromFile.size() );
-	for( const SliceInfo& s : allSlicesFromFile )
+	// The per-slice geometry cache is rebuilt by every path that changes the
+	// slice list; this only makes a cache that ever fell out of step rebuild
+	// itself instead of being indexed past its end. One size compare a frame.
+	if( sliceAreaFromFile.size() != allSlicesFromFile.size() )
+		RebuildSliceGeometryCache();
+
+	// ---- Which slices: the "All" set, and the View actually drawn ----
+	// allViewSlices is "All": every slice in file order minus the ones hidden
+	// in the Sequence Editor -- exactly the list this plugin drew before views
+	// existed, and still the REFERENCE for everything per-slice below. Hidden
+	// slices are dropped entirely: never outlined, and excluded from the
+	// shader's hit test too, so an overlapping slice underneath a hidden one
+	// becomes reachable.
+	//
+	// The hidden list is looked up through a hash set built here, not with a
+	// linear find per slice -- at 1024 slices against a long hidden list the
+	// find alone was a measurable slice of the frame. string_view keys point
+	// into hiddenSliceNames, which nothing modifies during this frame.
+	// allKeyOfFile[ f ] = position in allViewSlices of allSlicesFromFile[ f ],
+	// or -1 when it isn't in "All" (hidden, or past the cap) -- the view path
+	// below used to find that with a linear search per slice, i.e. O(N^2).
+	const std::unordered_set< std::string_view > hidden( hiddenSliceNames.begin(), hiddenSliceNames.end() );
+	std::vector< const SliceInfo* >              allViewSlices;
+	std::vector< int >                           allKeyOfFile( allSlicesFromFile.size(), -1 );
+	allViewSlices.reserve( allSlicesFromFile.size() );
+	for( size_t f = 0; f < allSlicesFromFile.size(); ++f )
 	{
-		if( std::find( hiddenSliceNames.begin(), hiddenSliceNames.end(), s.sliceName ) == hiddenSliceNames.end() )
-			visibleSlices.push_back( &s );
+		if( hidden.count( allSlicesFromFile[ f ].sliceName ) == 0 )
+		{
+			allKeyOfFile[ f ] = static_cast< int >( allViewSlices.size() );
+			allViewSlices.push_back( &allSlicesFromFile[ f ] );
+		}
 	}
-	if( visibleSlices.size() > kMaxSlices )
-		visibleSlices.resize( kMaxSlices );
+	// Past the texture's width the rest are dropped, in file order as before
+	// -- but no longer silently: a slice missing from the wall with nothing in
+	// the log looks exactly like a parser bug. Logged once per distinct count,
+	// not once per frame.
+	if( allViewSlices.size() > sliceCapacity )
+	{
+		if( lastTruncatedFrom != allViewSlices.size() )
+		{
+			lastTruncatedFrom = allViewSlices.size();
+			FFGLLog::LogToHost( ( "Outliner: " + std::to_string( allViewSlices.size() ) + " visible slices, only the first " +
+			                      std::to_string( sliceCapacity ) + " (file order) are drawn -- the rest are dropped" )
+			                        .c_str() );
+		}
+		for( size_t f = 0; f < allKeyOfFile.size(); ++f )
+			if( allKeyOfFile[ f ] >= static_cast< int >( sliceCapacity ) )
+				allKeyOfFile[ f ] = -1;
+		allViewSlices.resize( sliceCapacity );
+	}
+	else
+	{
+		lastTruncatedFrom = 0;
+	}
+
+	// A custom View narrows that to the slices it lists -- and those are the
+	// ONLY ones outlined and the only ones in the hit test, so a slice that
+	// sits under another one in the full wall becomes reachable in a view that
+	// leaves the top one out. A view is an explicit list, so it is NOT
+	// filtered by hiddenSlices: hiding the big full-stage slice in "All" and
+	// giving it a view of its own is a legitimate setup. Order stays file
+	// order whatever order the view lists them in.
+	const ChaserView* chosenView = nullptr;
+	if( viewIndex > 0 && static_cast< size_t >( viewIndex - 1 ) < cachedViews.size() )
+		chosenView = &cachedViews[ static_cast< size_t >( viewIndex - 1 ) ];
+
+	// visibleSlices = what is drawn; sliceKeys[i] = the per-slice key of
+	// visibleSlices[i]. The key is the slice's position in allViewSlices, so in
+	// "All" it is exactly the old index i and every look is unchanged, and a
+	// slice keeps the SAME key -- the same Randomise scatter, Odd/Even
+	// direction -- in every view it appears in. A slice that is only in a view
+	// (hidden in "All") gets a key past the end of "All", by file order among
+	// the hidden ones, so it is just as stable.
+	std::vector< const SliceInfo* > visibleSlices;
+	std::vector< int >              sliceKeys;
+	if( !chosenView )
+	{
+		visibleSlices = allViewSlices;
+		for( size_t k = 0; k < visibleSlices.size(); ++k )
+			sliceKeys.push_back( static_cast< int >( k ) );
+	}
+	else
+	{
+		const std::unordered_set< std::string_view > inViewNames( chosenView->slices.begin(), chosenView->slices.end() );
+		int                                          hiddenRank = 0;
+		size_t                                       inViewTotal = 0;
+		for( size_t f = 0; f < allSlicesFromFile.size(); ++f )
+		{
+			const SliceInfo& s      = allSlicesFromFile[ f ];
+			const bool       inView = inViewNames.count( s.sliceName ) != 0;
+			const int        key    = allKeyOfFile[ f ] >= 0 ? allKeyOfFile[ f ]
+			                                                 : static_cast< int >( allViewSlices.size() ) + hiddenRank++;
+			if( !inView )
+				continue;
+			++inViewTotal;
+			if( visibleSlices.size() < sliceCapacity )
+			{
+				visibleSlices.push_back( &s );
+				sliceKeys.push_back( key );
+			}
+		}
+		if( inViewTotal > sliceCapacity )
+		{
+			if( lastViewTruncatedFrom != inViewTotal )
+			{
+				lastViewTruncatedFrom = inViewTotal;
+				FFGLLog::LogToHost( ( "Outliner: view '" + chosenView->name + "' has " + std::to_string( inViewTotal ) +
+				                      " slices, only the first " + std::to_string( sliceCapacity ) + " (file order) are drawn" )
+				                        .c_str() );
+			}
+		}
+		else
+		{
+			lastViewTruncatedFrom = 0;
+		}
+	}
+
+	// Index of visibleSlices[ i ] in allSlicesFromFile, for the per-slice
+	// geometry constants cached on reparse (area, inset).
+	auto fileIndexOf = [ this ]( const SliceInfo* s ) { return static_cast< size_t >( s - allSlicesFromFile.data() ); };
 
 	const int totalSlots = static_cast< int >( visibleSlices.size() );
+
+	{
+		const std::string viewSummary = ( chosenView ? "'" + chosenView->name + "'" : std::string( "All" ) ) + " -> " +
+		                                std::to_string( totalSlots ) + " of " + std::to_string( allSlicesFromFile.size() ) + " slice(s)";
+		if( viewSummary != lastLoggedViewSummary )
+		{
+			// Once per change, not per frame. A view whose names don't match the
+			// screen setup shows up here as fewer slices than it lists.
+			lastLoggedViewSummary = viewSummary;
+			FFGLLog::LogToHost( ( "Outliner: view " + viewSummary +
+			                      ( chosenView ? " (view lists " + std::to_string( chosenView->slices.size() ) + ")" : std::string() ) )
+			                        .c_str() );
+		}
+	}
 
 	// ---- Resolve the selected sequence ----
 	// Pattern wins whenever it isn't Off. Sequence index 0 is "All Slices",
@@ -663,6 +1093,12 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		chosen = &cachedSequences[ userSequenceIndices[ static_cast< size_t >( sequenceIndex - 1 ) ] ];
 	}
 	const int effectiveStepCount = chosen ? std::max( 1, static_cast< int >( chosen->steps.size() ) ) : 1;
+	// The chosen sequence's steps as hash sets (parallel to cachedSequences,
+	// see RebuildStepSets). Same steps, so the same answers as the name lists.
+	static const std::vector< std::unordered_set< std::string > > kNoSteps;
+	const size_t chosenSlot = chosen ? static_cast< size_t >( chosen - cachedSequences.data() ) : 0;
+	const std::vector< std::unordered_set< std::string > >& chosenSets =
+	    ( chosen && chosenSlot < cachedStepSets.size() ) ? cachedStepSets[ chosenSlot ] : kNoSteps;
 
 	// ---- Step position: driven entirely by the Step param, which the user
 	// animates with Resolume's own BPM Sync/Timeline/FFT. No internal clock. ----
@@ -670,33 +1106,54 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	const int    stepFloor = static_cast< int >( std::floor( stepValue ) );
 	const float  stepFrac  = static_cast< float >( stepValue - stepFloor );
 
-	const int   windowLength   = std::min( 1 + std::max( 0, echoes ), effectiveStepCount );
+	const float holdSteps      = std::max( 0.0f, echoes );
+	const int   windowLength   = std::min( static_cast< int >( std::ceil( holdSteps ) ) + 1, effectiveStepCount );
 	const float clampedSustain = std::min( std::max( sustain, 0.0f ), 1.0f );
 	const float clampedRelease = std::max( clampedSustain, std::min( std::max( release, 0.0f ), 1.0f ) );
-	const float holdSteps      = static_cast< float >( std::max( 0, echoes ) );
+
+	// The Sequence Editor's monitor, at most once a second. Dropdown labels
+	// exactly as Resolume shows them; no "envelope", nothing here plays one.
+	if( status.Due() )
+	{
+		status.Add( "project", selectedProjectName );
+		status.Add( "view", StatusWriter::Pick( lastViewDropdownNames, viewIndex ) );
+		status.Add( "sequence", StatusWriter::Pick( lastDropdownNames, sequenceIndex ) );
+		status.Add( "pattern", StatusWriter::Pick( lastPatternDropdownNames, patternIndex ) );
+		status.Add( "step", static_cast< double >( step ) );
+		status.Add( "stepIndex", chosen ? stepFloor : 0 );
+		status.Add( "stepCount", chosen ? effectiveStepCount : 0 );
+		status.Add( "slices", totalSlots );
+		status.Add( "geometryFile", lastGeometryPath );
+		status.Commit();
+	}
 
 	// ---- Per-slice gate, and the per-slice animation constants the shader
 	// would otherwise have to recompute for every pixel ----
 	// The wall's centre is the MEAN of the visible slice centres, not the
 	// bounding box centre, so one outlying slice can't drag "the middle"
-	// somewhere the eye doesn't agree with.
-	float wallCentreX = 0.0f, wallCentreY = 0.0f;
-	for( int i = 0; i < totalSlots; ++i )
+	// somewhere the eye doesn't agree with. Measured over "All", not over the
+	// view: direction (left/right of centre) and Fan are then the same for a
+	// slice in every view, like its key. Only when "All" is empty (everything
+	// hidden, a view showing some of it) does the drawn set stand in.
+	const std::vector< const SliceInfo* >& centreSlices = allViewSlices.empty() ? visibleSlices : allViewSlices;
+	const int                              centreCount  = static_cast< int >( centreSlices.size() );
+	float                                  wallCentreX = 0.0f, wallCentreY = 0.0f;
+	for( int i = 0; i < centreCount; ++i )
 	{
-		const SliceInfo& s = *visibleSlices[ static_cast< size_t >( i ) ];
+		const SliceInfo& s = *centreSlices[ static_cast< size_t >( i ) ];
 		wallCentreX += ( s.x0 + s.x1 + s.x2 + s.x3 ) * 0.25f;
 		wallCentreY += ( s.y0 + s.y1 + s.y2 + s.y3 ) * 0.25f;
 	}
-	if( totalSlots > 0 )
+	if( centreCount > 0 )
 	{
-		wallCentreX /= static_cast< float >( totalSlots );
-		wallCentreY /= static_cast< float >( totalSlots );
+		wallCentreX /= static_cast< float >( centreCount );
+		wallCentreY /= static_cast< float >( centreCount );
 	}
 
 	float maxDistFromCentre = 1.0f;
-	for( int i = 0; i < totalSlots; ++i )
+	for( int i = 0; i < centreCount; ++i )
 	{
-		const SliceInfo& s  = *visibleSlices[ static_cast< size_t >( i ) ];
+		const SliceInfo& s  = *centreSlices[ static_cast< size_t >( i ) ];
 		const float      cx = ( s.x0 + s.x1 + s.x2 + s.x3 ) * 0.25f;
 		const float      cy = ( s.y0 + s.y1 + s.y2 + s.y3 ) * 0.25f;
 		maxDistFromCentre   = std::max( maxDistFromCentre, std::hypot( cx - wallCentreX, cy - wallCentreY ) );
@@ -711,6 +1168,8 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	{
 		const SliceInfo&   s         = *visibleSlices[ static_cast< size_t >( i ) ];
 		const std::string& sliceName = s.sliceName;
+		// The stable per-slice key (see above): i itself in "All".
+		const int key = sliceKeys[ static_cast< size_t >( i ) ];
 
 		// -- Sequence gate. No sequence selected ("All Slices") means every
 		// slice is fully on: that is what a plain Outliner does, and it is the
@@ -722,7 +1181,7 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 			for( int k = 0; k < windowLength; ++k )
 			{
 				const int stepToCheck = FloorModInt( stepFloor - k, effectiveStepCount );
-				if( !IsSliceActiveInStep( chosen->steps, stepToCheck, sliceName ) )
+				if( !IsSliceActiveInStep( chosenSets, stepToCheck, sliceName ) )
 					continue;
 
 				// How long ago this hit fired, measured in steps. Echoes HOLDS
@@ -760,17 +1219,64 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		const float dx = cx - wallCentreX;
 
 		float dir = ( std::fabs( dx ) < kCentreEpsPx ) ? 0.0f : ( dx > 0.0f ? 1.0f : -1.0f );
+		// A per-slice "directions" entry replaces only that BASE direction, in
+		// the same encoding (+1 clockwise on screen, -1 counter-clockwise, 0
+		// mirrored), so Flip and Odd/Even below apply on top exactly as they do
+		// to Auto: each one negates, i.e. they combine as XOR -- cw + Flip runs
+		// ccw, cw + Flip + an odd key runs cw again. A mirrored slice already
+		// runs both ways and negating 0 leaves it mirrored, which is also what
+		// Auto's centred slice has always done under Flip. Absent / "auto" ->
+		// not in the map -> the rule above, untouched.
+		if( !sliceDirections.empty() )
+		{
+			const auto found = sliceDirections.find( sliceName );
+			if( found != sliceDirections.end() )
+			{
+				switch( found->second )
+				{
+				case OutlinerDirection::CW: dir = 1.0f; break;
+				case OutlinerDirection::CCW: dir = -1.0f; break;
+				case OutlinerDirection::Mirrored: dir = 0.0f; break;
+				case OutlinerDirection::Auto: break;
+				}
+			}
+		}
 		if( flipDirection )
 			dir = -dir;
-		if( oddEven && ( i & 1 ) )
+		if( oddEven && ( key & 1 ) )
 			dir = -dir;
 		sliceDir[ static_cast< size_t >( i ) ] = dir;
 
 		// Fan offsets each slice's animation "from the center outward", so the
 		// offset has to grow with distance from the wall's centre.
 		sliceFan[ static_cast< size_t >( i ) ]  = std::hypot( cx - wallCentreX, cy - wallCentreY ) / maxDistFromCentre;
-		sliceRand[ static_cast< size_t >( i ) ] = StableHash01( i );
+		// A view-only slice can sit further out than any slice of "All";
+		// capped so its Fan offset stays within the same 0..1 as everyone's.
+		sliceFan[ static_cast< size_t >( i ) ]  = std::min( sliceFan[ static_cast< size_t >( i ) ], 1.0f );
+		sliceRand[ static_cast< size_t >( i ) ] = StableHash01( key );
 	}
+
+	// ---- Column order: smallest quad first ----
+	// outliner.frag's per-pixel test is first-match-wins, so a slice nested
+	// inside a bigger one (e.g. three concentric squares) is only reachable if
+	// its column comes first; in file order, whichever of the two sat first in
+	// Resolume's XML won every pixel of the overlap. Only the COLUMN order is
+	// permuted, never visibleSlices itself: everything above is keyed on the
+	// file-order key (Randomise's StableHash01( key ), Odd/Even's key & 1 --
+	// in "All" key == i), so sorting the slices would quietly change how every
+	// saved composition looks. The shader reads nothing but the hit column's own texels, so it
+	// doesn't care which column a slice lands in. stable_sort keeps equal-area
+	// slices in file order, i.e. exactly as before for non-nested walls.
+	std::vector< int > columnOrder( static_cast< size_t >( totalSlots ) );
+	for( int i = 0; i < totalSlots; ++i )
+		columnOrder[ static_cast< size_t >( i ) ] = i;
+	// Areas come from the reparse cache (the same QuadArea values the sort used
+	// to recompute twice per comparison), so the order is unchanged.
+	std::vector< float > sliceArea( static_cast< size_t >( totalSlots ) );
+	for( int i = 0; i < totalSlots; ++i )
+		sliceArea[ static_cast< size_t >( i ) ] = sliceAreaFromFile[ fileIndexOf( visibleSlices[ static_cast< size_t >( i ) ] ) ];
+	std::stable_sort( columnOrder.begin(), columnOrder.end(),
+	                  [ &sliceArea ]( int a, int b ) { return sliceArea[ static_cast< size_t >( a ) ] < sliceArea[ static_cast< size_t >( b ) ]; } );
 
 	// ---- Upload slice data into the RGBA32F texture and draw ----
 	ScopedShaderBinding shaderBinding( shader.GetGLID() );
@@ -781,10 +1287,14 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		std::vector< float > rowVerts23( static_cast< size_t >( totalSlots ) * 4 );
 		std::vector< float > rowAnim( static_cast< size_t >( totalSlots ) * 4 );
 		std::vector< float > rowBounds( static_cast< size_t >( totalSlots ) * 4 );
-		for( int i = 0; i < totalSlots; ++i )
+		std::vector< float > rowFill( static_cast< size_t >( totalSlots ) * 4, 0.0f );
+		for( int column = 0; column < totalSlots; ++column )
 		{
+			// Column `column` holds slice i; every per-slice value is still
+			// looked up by i.
+			const int        i = columnOrder[ static_cast< size_t >( column ) ];
 			const SliceInfo& s = *visibleSlices[ static_cast< size_t >( i ) ];
-			const size_t     o = static_cast< size_t >( i ) * 4;
+			const size_t     o = static_cast< size_t >( column ) * 4;
 
 			rowVerts01[ o + 0 ] = s.x0;
 			rowVerts01[ o + 1 ] = s.y0;
@@ -810,6 +1320,11 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 			rowBounds[ o + 1 ] = s.minY;
 			rowBounds[ o + 2 ] = s.maxX;
 			rowBounds[ o + 3 ] = s.maxY;
+
+			// The slice's inset (largest distance from its boundary, see
+			// SliceInset), which Filled mode scales by Fill. A per-slice
+			// constant, so it is solved once per reparse, not per pixel.
+			rowFill[ o + 0 ] = sliceInsetFromFile[ fileIndexOf( &s ) ];
 		}
 
 		glActiveTexture( GL_TEXTURE1 );
@@ -818,6 +1333,28 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, totalSlots, 1, GL_RGBA, GL_FLOAT, rowVerts23.data() );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, totalSlots, 1, GL_RGBA, GL_FLOAT, rowAnim.data() );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 3, totalSlots, 1, GL_RGBA, GL_FLOAT, rowBounds.data() );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 4, totalSlots, 1, GL_RGBA, GL_FLOAT, rowFill.data() );
+		glActiveTexture( GL_TEXTURE0 );
+	}
+	else if( chosenView )
+	{
+		// A custom view that matches no slice (empty, or names that aren't in
+		// this screen setup) must draw NOTHING. With SliceCount 0 the shader
+		// deliberately passes the whole clip through -- the right failure mode
+		// when no slices loaded at all, and exactly the wrong one here: picking
+		// an empty view mid-show would flash the full clip onto the wall. One
+		// column whose bounding box is inside-out (min > max) is rejected by
+		// the shader's box test for every pixel, so every pixel takes the
+		// ordinary "outside every slice" path and Show Original still applies.
+		const float nothing[ 4 ]  = { 0.0f, 0.0f, 0.0f, 0.0f };
+		const float noBounds[ 4 ] = { 1.0e30f, 1.0e30f, -1.0e30f, -1.0e30f };
+		glActiveTexture( GL_TEXTURE1 );
+		glBindTexture( GL_TEXTURE_2D, sliceDataTexture );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_FLOAT, nothing );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, 1, 1, GL_RGBA, GL_FLOAT, nothing );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, 1, 1, GL_RGBA, GL_FLOAT, nothing );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 3, 1, 1, GL_RGBA, GL_FLOAT, noBounds );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 4, 1, 1, GL_RGBA, GL_FLOAT, nothing );
 		glActiveTexture( GL_TEXTURE0 );
 	}
 
@@ -829,9 +1366,11 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	FFGLTexCoords maxUV = GetMaxGLTexCoords( inputTexture );
 	shader.Set( "MaxUV", maxUV.s, maxUV.t );
 	shader.Set( "CanvasSizePx", static_cast< float >( currentViewport.width ), static_cast< float >( currentViewport.height ) );
-	shader.Set( "SliceCount", totalSlots );
+	shader.Set( "SliceCount", ( chosenView && totalSlots == 0 ) ? 1 : totalSlots );
 
 	shader.Set( "WidthPx", widthPx );
+	shader.Set( "FillMode", fillMode == kModeFilled ? 1.0f : 0.0f );
+	shader.Set( "Fill", std::min( std::max( fill, 0.0f ), 1.0f ) );
 	shader.Set( "FeatherPx", featherPx );
 	shader.Set( "Glow", glow );
 	shader.Set( "SecondEdge", secondEdge ? 1.0f : 0.0f );
@@ -859,7 +1398,9 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	shader.Set( "Fan", fan );
 	shader.Set( "Randomise", randomise );
 	shader.Set( "LineLength", lineLength );
-	shader.Set( "LineCount", lineCount );
+	// Count is a slider now, but lineMask() in the shader loops over a whole
+	// number of evenly spaced lines, so a fractional count means nothing there.
+	shader.Set( "LineCount", std::max( 1, RoundToInt( lineCount ) ) );
 	shader.Set( "ShowOriginal", showOriginal ? 1.0f : 0.0f );
 
 	shader.Set( "EffectType", effectType );
@@ -873,7 +1414,12 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	HSVtoRGB( effectColor2.h, effectColor2.s, effectColor2.b, effect2R, effect2G, effect2B );
 	shader.Set( "EffectColor2", effect2R, effect2G, effect2B, effectColor2.a );
 
-	shader.Set( "EffectCycles", effectCycles );
+	// Rounded to a whole number on purpose. Chaser and Rainbow walk
+	// tPerim * EffectCycles, and Rotating Rays walks angle * EffectCycles; both
+	// coordinates wrap 1 -> 0 somewhere on screen (the slice's v0 corner, the
+	// rays' 180-degree line), and only a whole cycle count meets itself there.
+	// A fractional slider value would put a hard colour seam at that point.
+	shader.Set( "EffectCycles", static_cast< float >( std::max( 1, RoundToInt( effectCycles ) ) ) );
 	shader.Set( "EffectSpeed", effectSpeed );
 	// Wrapped so the float uniform keeps enough precision over a long VJ set;
 	// every effect turns this back into a phase via fract(time * speed).
@@ -886,12 +1432,13 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		const bool  haveSlice = totalSlots > 0;
 		const auto& s0        = haveSlice ? *visibleSlices[ 0 ] : SliceInfo{};
 		std::snprintf( buf, sizeof( buf ),
-		               "Outliner: first render -- viewport %ux%u, tex %ux%u (hw %ux%u), maxUV %.3f,%.3f | slices %d, uniformLoc SliceData=%d | sequence '%s' steps %d step=%.3f | wallCentre(%.0f,%.0f) | slice[0] '%s' v0(%.0f,%.0f) v2(%.0f,%.0f) gate %.2f dir %.0f",
+		               "Outliner: first render -- viewport %ux%u, tex %ux%u (hw %ux%u), maxUV %.3f,%.3f | slices %d, uniformLoc SliceData=%d | view '%s' | sequence '%s' steps %d step=%.3f | wallCentre(%.0f,%.0f) | slice[0] '%s' v0(%.0f,%.0f) v2(%.0f,%.0f) gate %.2f dir %.0f",
 		               currentViewport.width, currentViewport.height,
 		               inputTexture.Width, inputTexture.Height, inputTexture.HardwareWidth, inputTexture.HardwareHeight,
 		               maxUV.s, maxUV.t,
 		               totalSlots,
 		               shader.FindUniform( "SliceData" ),
+		               chosenView ? chosenView->name.c_str() : "All",
 		               chosen ? chosen->name.c_str() : "(All Slices)", effectiveStepCount, step,
 		               wallCentreX, wallCentreY,
 		               haveSlice ? s0.sliceName.c_str() : "-",
@@ -927,16 +1474,43 @@ FFResult OutlinerPlugin::DeInitGL()
 
 FFResult OutlinerPlugin::SetFloatParameter( unsigned int dwIndex, float value )
 {
+	std::lock_guard< std::recursive_mutex > stateLock( stateMutex );
 	switch( dwIndex )
 	{
 	case PT_PROJECT:
+	{
 		projectIndex = RoundToInt( value );
 		// The NAME is what's kept: the index is only a position in a list the
 		// editor can reorder under us, so storing it alone would silently
 		// repoint the instance at a different wall.
+		const std::string previousProjectName = selectedProjectName;
 		selectedProjectName.clear();
 		if( projectIndex > 0 && static_cast< size_t >( projectIndex - 1 ) < lastProjectNames.size() )
 			selectedProjectName = lastProjectNames[ static_cast< size_t >( projectIndex - 1 ) ];
+
+		// Load the new project's file NOW, not on the next frame. Resolume
+		// restores a saved composition by calling the setters in index order,
+		// and Project (0) comes before View, Pattern and Sequence. Waiting for
+		// ProcessOpenGL meant Sequence's saved index was resolved against the
+		// *Active* project's list, its name was then missing from the real
+		// project's list, and every reload fell back to "All Slices" (and View,
+		// which lives in the same file, to "All"). It is
+		// only file I/O, no GL. Gated on an actual change, which also stops the
+		// call UpdateProjectDropdownIfChanged makes back into here from
+		// recursing. Same fix as Chaser.
+		if( selectedProjectName != previousProjectName )
+			ReloadSequenceFileIfChanged();
+		break;
+	}
+	case PT_VIEW:
+		viewIndex = RoundToInt( value );
+		// Remember the NAME ("" for All). An index past the end of the current
+		// list (a placeholder-only list while the file is unreadable) keeps
+		// the remembered name, same as Sequence.
+		if( viewIndex == 0 )
+			selectedViewName.clear();
+		else if( viewIndex > 0 && viewIndex < static_cast< int >( lastViewDropdownNames.size() ) )
+			selectedViewName = lastViewDropdownNames[ static_cast< size_t >( viewIndex ) ];
 		break;
 	case PT_PATTERN:
 		patternIndex = RoundToInt( value );
@@ -952,7 +1526,7 @@ FFResult OutlinerPlugin::SetFloatParameter( unsigned int dwIndex, float value )
 		step = value;
 		break;
 	case PT_ECHOES:
-		echoes = std::max( 0, RoundToInt( Denormalize( value, kEchoesMin, kEchoesMax ) ) );
+		echoes = std::min( std::max( value, kEchoesMin ), kEchoesMax );
 		break;
 	case PT_SUSTAIN:
 		sustain = value;
@@ -961,8 +1535,15 @@ FFResult OutlinerPlugin::SetFloatParameter( unsigned int dwIndex, float value )
 		release = value;
 		break;
 
+	case PT_MODE:
+		fillMode = RoundToInt( value ) == kModeFilled ? kModeFilled : kModePixel;
+		UpdateWidthFillVisibility( true );
+		break;
 	case PT_WIDTH:
-		widthPx = Denormalize( value, kWidthMinPx, kWidthMaxPx );
+		widthPx = std::min( std::max( value, kWidthMinPx ), kWidthMaxPx );
+		break;
+	case PT_FILL:
+		fill = std::min( std::max( value, 0.0f ), 1.0f );
 		break;
 	case PT_COLOR_H:
 		outlineColor.h = value;
@@ -977,7 +1558,7 @@ FFResult OutlinerPlugin::SetFloatParameter( unsigned int dwIndex, float value )
 		outlineColor.a = value;
 		break;
 	case PT_FEATHER:
-		featherPx = Denormalize( value, kFeatherMinPx, kFeatherMaxPx );
+		featherPx = std::min( std::max( value, kFeatherMinPx ), kFeatherMaxPx );
 		break;
 	case PT_GLOW:
 		glow = value;
@@ -1008,7 +1589,7 @@ FFResult OutlinerPlugin::SetFloatParameter( unsigned int dwIndex, float value )
 		phase = value;
 		break;
 	case PT_ANIM_SPEED:
-		animSpeed = Denormalize( value, kAnimSpeedMin, kAnimSpeedMax );
+		animSpeed = std::min( std::max( value, kAnimSpeedMin ), kAnimSpeedMax );
 		break;
 	case PT_FAN:
 		fan = value;
@@ -1020,7 +1601,7 @@ FFResult OutlinerPlugin::SetFloatParameter( unsigned int dwIndex, float value )
 		lineLength = value;
 		break;
 	case PT_COUNT:
-		lineCount = std::max( 1, RoundToInt( Denormalize( value, kCountMin, kCountMax ) ) );
+		lineCount = std::min( std::max( value, kCountMin ), kCountMax );
 		break;
 	case PT_ODD_EVEN:
 		oddEven = value != 0.0f;
@@ -1064,10 +1645,10 @@ FFResult OutlinerPlugin::SetFloatParameter( unsigned int dwIndex, float value )
 		effectColor2.a = value;
 		break;
 	case PT_EFFECT_CYCLES:
-		effectCycles = Denormalize( value, kEffectCyclesMin, kEffectCyclesMax );
+		effectCycles = std::min( std::max( value, kEffectCyclesMin ), kEffectCyclesMax );
 		break;
 	case PT_EFFECT_SPEED:
-		effectSpeed = Denormalize( value, kEffectSpeedMin, kEffectSpeedMax );
+		effectSpeed = std::min( std::max( value, kEffectSpeedMin ), kEffectSpeedMax );
 		break;
 
 	default:
@@ -1090,6 +1671,7 @@ FFResult OutlinerPlugin::SetFloatParameter( unsigned int dwIndex, float value )
 
 FFResult OutlinerPlugin::SetTextParameter( unsigned int index, const char* /*value*/ )
 {
+	std::lock_guard< std::recursive_mutex > stateLock( stateMutex );
 	// Outliner has no text parameters, but the host may still address one
 	// (e.g. a stale index from a composition saved by an older build). Same
 	// reasoning as above: never fail, or the instance gets deleted.
@@ -1105,6 +1687,8 @@ float OutlinerPlugin::GetFloatParameter( unsigned int index )
 	{
 	case PT_PROJECT:
 		return static_cast< float >( projectIndex );
+	case PT_VIEW:
+		return static_cast< float >( viewIndex );
 	case PT_PATTERN:
 		return static_cast< float >( patternIndex );
 	case PT_SEQUENCE:
@@ -1112,14 +1696,18 @@ float OutlinerPlugin::GetFloatParameter( unsigned int index )
 	case PT_STEP:
 		return step;
 	case PT_ECHOES:
-		return Normalize( static_cast< float >( echoes ), kEchoesMin, kEchoesMax );
+		return echoes;
 	case PT_SUSTAIN:
 		return sustain;
 	case PT_RELEASE:
 		return release;
 
+	case PT_MODE:
+		return static_cast< float >( fillMode );
 	case PT_WIDTH:
-		return Normalize( widthPx, kWidthMinPx, kWidthMaxPx );
+		return widthPx;
+	case PT_FILL:
+		return fill;
 	case PT_COLOR_H:
 		return outlineColor.h;
 	case PT_COLOR_H + 1:
@@ -1129,7 +1717,7 @@ float OutlinerPlugin::GetFloatParameter( unsigned int index )
 	case PT_COLOR_H + 3:
 		return outlineColor.a;
 	case PT_FEATHER:
-		return Normalize( featherPx, kFeatherMinPx, kFeatherMaxPx );
+		return featherPx;
 	case PT_GLOW:
 		return glow;
 	case PT_SECOND_EDGE:
@@ -1150,7 +1738,7 @@ float OutlinerPlugin::GetFloatParameter( unsigned int index )
 	case PT_PHASE:
 		return phase;
 	case PT_ANIM_SPEED:
-		return Normalize( animSpeed, kAnimSpeedMin, kAnimSpeedMax );
+		return animSpeed;
 	case PT_FAN:
 		return fan;
 	case PT_RANDOMISE:
@@ -1158,7 +1746,7 @@ float OutlinerPlugin::GetFloatParameter( unsigned int index )
 	case PT_LENGTH:
 		return lineLength;
 	case PT_COUNT:
-		return Normalize( static_cast< float >( lineCount ), kCountMin, kCountMax );
+		return lineCount;
 	case PT_ODD_EVEN:
 		return oddEven ? 1.0f : 0.0f;
 	case PT_FLIP_DIRECTION:
@@ -1188,9 +1776,9 @@ float OutlinerPlugin::GetFloatParameter( unsigned int index )
 	case PT_EFFECT2_H + 3:
 		return effectColor2.a;
 	case PT_EFFECT_CYCLES:
-		return Normalize( effectCycles, kEffectCyclesMin, kEffectCyclesMax );
+		return effectCycles;
 	case PT_EFFECT_SPEED:
-		return Normalize( effectSpeed, kEffectSpeedMin, kEffectSpeedMax );
+		return effectSpeed;
 	}
 
 	return 0.0f;

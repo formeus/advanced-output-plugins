@@ -3,11 +3,14 @@
 #include <chrono>
 #include <deque>
 #include <filesystem>
+#include <mutex>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include "ScreenSetupParser.h"
 #include "SequenceFileParser.h"
+#include "StatusWriter.h"
 
 // Sibling of Chaser (see ../Chaser/CLAUDE.md for the shared "read Advanced
 // Output XML from disk, one instance covers the whole wall" architecture)
@@ -34,9 +37,20 @@ public:
 	float GetFloatParameter( unsigned int index ) override;
 
 private:
+	// SetParamInfo + SetParamRange for a parameter that speaks real units.
+	void AddRangedParam( unsigned int index, const char* name, float defaultValue, float lo, float hi );
 	void ReloadScreensetupIfChanged();
 	void ReloadSequenceFileIfChanged();
+	// Rebuilds cachedStepSets from cachedSequences.
+	void RebuildStepSets();
 	void UpdateSequenceDropdownIfChanged();
+	// Envelope dropdown: "Linear" + the curves authored in the editor --
+	// same as Chaser's.
+	void UpdateEnvelopeDropdownIfChanged();
+	// Sustain/Release only mean something under Linear; hidden otherwise.
+	void UpdateFadeParamVisibility();
+	// The selected curve, or nullptr for Linear.
+	const ChaserEnvelope* SelectedEnvelope() const;
 	static std::string ResolveScreensetupPath();
 	// Not static any more: which sequence file this instance reads depends
 	// on the Project dropdown.
@@ -67,7 +81,14 @@ private:
 	long long                  lastProjectDirStamp   = 0;
 	bool                       projectDirCheckedOnce = false;
 
-	int scaling       = 1;// 0=Mask, 1=Fill, 2=Stretch (Fill/Stretch behave as Mask for now)
+	// 0=Mask, 1=Fill, 2=Stretch (shader: ScaledSample). Defaults to MASK, not
+	// the reference product's Fill: Resolume stores a parameter in the .avc
+	// only when it differs from the declared default, and several of the
+	// user's saved instances carry no Scaling entry at all -- they take
+	// whatever this default is. While Fill rendered as Mask the old default
+	// of 1 was harmless; with Fill real, keeping it would have re-projected
+	// the whole clip into every slice of those saved shows on load.
+	int scaling       = 0;
 	int sequenceIndex = 0;
 	// 0 = Off (use Sequence); 1..N select the Nth generated pattern.
 	int patternIndex  = 0;// index into the dynamically-populated Sequence option list
@@ -78,14 +99,17 @@ private:
 	bool  autoReset       = true;
 	float resetDelayParam = 0.2f;// normalized -> 0.5..10 seconds
 	float fadeSpeed       = 0.5f;// normalized -> per-step envelope duration (inverted)
-	int   echoes          = 0;
+	float echoes          = 0.0f;// real units 0..8 (ranged slider): extra step-durations of hold
 	float sustain         = 0.2f;
 	float release         = 0.8f;
+	// 0 = Linear (Sustain/Release); 1..N = the Nth envelope in the file.
+	// Pinned by NAME across a rebuild; empty name = Linear.
+	int envelopeIndex = 0;
 
 	// -- Transport state (internal, instance-local) --
 	int                                   currentStepIndex = 0;// unbounded; wrapped only where used
 	std::chrono::steady_clock::time_point lastAdvanceTime{ std::chrono::steady_clock::now() };
-	std::deque< std::pair< int, std::chrono::steady_clock::time_point > > stepHistory;// most-recent-first
+	std::deque< std::pair< int, std::chrono::steady_clock::time_point > > stepHistory;// most-recent-first, pruned by age (see kHistoryCap)
 
 	// -- ScreenSetup XML cache (mtime-gated; also loaded in the constructor
 	// so the slice list exists before the first rendered frame) --
@@ -111,6 +135,11 @@ private:
 	// Slice names hidden in the Sequence Editor -- dropped entirely, see
 	// ../Chaser/src/ChaserPlugin.h.
 	std::vector< std::string >     hiddenSliceNames;
+	// cachedSequences' steps as hash sets of slice names, parallel to it --
+	// a lookup per slice per history entry instead of a string scan.
+	std::vector< std::vector< std::unordered_set< std::string > > > cachedStepSets;
+	// Visible-slice count last reported as over kMaxSlices (0 = not truncated).
+	size_t                          lastTruncatedFrom = 0;
 	// Two dropdowns over one flat sequence list -- same split as Chaser, see
 	// Chaser/CLAUDE.md. The index vectors map a dropdown position back to a
 	// slot in cachedSequences.
@@ -120,4 +149,23 @@ private:
 	std::vector< size_t >           patternSequenceIndices;
 	std::vector< std::string >      lastDropdownNames;
 	std::string                     lastSelectedSequenceName;
+	// Fade curves from the same file, in file order: Envelope dropdown entry
+	// i is cachedEnvelopes[ i - 1 ].
+	std::vector< ChaserEnvelope >   cachedEnvelopes;
+	std::vector< std::string >      lastEnvelopeDropdownNames;
+	std::string                     lastSelectedEnvelopeName;
+
+	// The Sequence Editor's monitor file (ChaserStatus/), rewritten at most
+	// once a second from ProcessOpenGL and removed with the instance.
+	StatusWriter status;
+
+	// Resolume calls the parameter setters on its own threads ("Input
+	// Controller" for a dropdown click, MIDI, OSC) while ProcessOpenGL runs on
+	// the render thread. The Project setter reloads the sequence file and so
+	// rebuilds the same containers ProcessOpenGL is walking; unguarded, the two
+	// freed the same vector at once and took Arena down (Delayer crash,
+	// 2026-12-02). Every setter and ProcessOpenGL hold this. Recursive because
+	// UpdateProjectDropdownIfChanged calls SetFloatParameter from inside
+	// ProcessOpenGL.
+	std::recursive_mutex stateMutex;
 };
