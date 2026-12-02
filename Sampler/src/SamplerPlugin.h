@@ -1,0 +1,119 @@
+#pragma once
+#include <FFGLSDK.h>
+#include <filesystem>
+#include <mutex>
+#include <string>
+#include <vector>
+#include "ScreenSetupParser.h"
+#include "SequenceFileParser.h"
+#include "StatusWriter.h"
+
+// Fills every Advanced Output slice with a colour sampled from the input video
+// underneath that slice -- a wall of flat colour patches that follows the
+// picture, the way an LED wall behind a stage "glows with" the main screen.
+//
+// Same foundation as Chaser/Random (see ../Chaser/CLAUDE.md): the real slice
+// quads are read from the ScreenSetup XML on disk, one instance covers the
+// whole wall, and the files are reloaded live on an mtime change. Like Random
+// it reads the editor's sequence file only for hiddenSlices and views -- it
+// has no sequence of its own; every slice in the view is lit, always.
+//
+// All the sampling happens in sampler.frag: the corners are already in the
+// slice texture, so each fragment fetches the input at the slice's centre or
+// corners directly. No CPU readback of the frame, which would stall the GPU.
+class SamplerPlugin : public CFFGLPlugin
+{
+public:
+	SamplerPlugin();
+	~SamplerPlugin();
+
+	FFResult InitGL( const FFGLViewportStruct* vp ) override;
+	FFResult ProcessOpenGL( ProcessOpenGLStruct* pGL ) override;
+	FFResult DeInitGL() override;
+
+	FFResult SetFloatParameter( unsigned int dwIndex, float value ) override;
+	float GetFloatParameter( unsigned int index ) override;
+
+private:
+	void ReloadScreensetupIfChanged();
+	// The sequence file is read only for "hiddenSlices" and "views".
+	void ReloadSequenceFileIfChanged();
+	// View dropdown: "All" + the views authored in the editor.
+	void UpdateViewDropdownIfChanged();
+	// The selected view, or nullptr for "All" (also when it doesn't resolve).
+	const ChaserView* SelectedView() const;
+	static std::string ResolveScreensetupPath();
+	std::string        ResolveSequenceFilePath() const;
+	// Keeps the Project dropdown in step with the files the editor writes.
+	void UpdateProjectDropdownIfChanged();
+
+	ffglex::FFGLShader     shader;
+	ffglex::FFGLScreenQuad quad;
+
+	// Slice geometry in an RGBA32F texture, never uniform arrays -- those
+	// exceeded the hardware's 4096 fragment-uniform-component limit and
+	// silently refused to link (see ../Chaser/CLAUDE.md).
+	GLuint sliceDataTexture = 0;
+
+	// -- The complete visible parameter set, in panel order --
+	// Which editor project this instance reads. 0 = "Active (editor)". The
+	// NAME is authoritative; the index is re-derived when the list changes.
+	int         projectIndex = 0;
+	std::string selectedProjectName;
+	std::vector< std::string > lastProjectNames;
+	long long                  lastProjectDirStamp   = 0;
+	bool                       projectDirCheckedOnce = false;
+
+	// 0 = "All" (every slice minus hiddenSlices); 1..N = the Nth view in the
+	// file. Pinned by NAME across a rebuild; empty name = All.
+	int viewIndex = 0;
+	// 0 = Center, 1 = Average, 2 = Blend -- see sampler.frag.
+	int sampleMode = 1;
+	// 0 = Color, 1 = Luminance.
+	int colorMode = 0;
+	// Off = transparent black outside the slices; on = the input shows there.
+	bool showOriginal = false;
+
+	// -- ScreenSetup XML cache (mtime-gated; also loaded in the constructor
+	// so the slice list exists before the first rendered frame) --
+	std::string                     lastResolvedXmlPath;
+	std::filesystem::file_time_type lastXmlMTime{};
+	bool                            lastXmlReadable = false;
+	bool                            xmlCheckedOnce  = false;
+	// The file the slices actually came from -- differs from
+	// lastResolvedXmlPath when AdvancedOutput.xml is a `presetFile` pointer,
+	// and is then the only file whose mtime moves on an edit in Arena.
+	std::string                     lastGeometryPath;
+	std::filesystem::file_time_type lastGeometryMTime{};
+	std::vector< SliceInfo >        allSlicesFromFile;
+
+	// -- Hidden slices and views, from the editor's sequence file --
+	std::string                     lastResolvedSequencePath;
+	std::filesystem::file_time_type lastSequenceMTime{};
+	bool                            lastSequenceReadable = false;
+	bool                            sequenceCheckedOnce  = false;
+	std::vector< std::string >      hiddenSliceNames;
+	std::vector< ChaserView >       cachedViews;
+	std::vector< std::string >      lastViewDropdownNames;
+	std::string                     lastSelectedViewName;
+	// Which view was last reported as matching no slice, so that is logged
+	// once per view rather than once per frame.
+	std::string lastEmptyViewWarned;
+	// Visible-slice count last reported as over the texture's width (0 = not
+	// truncated), so the truncation is logged once, not every frame.
+	size_t lastTruncatedFrom = 0;
+
+	// The Sequence Editor's monitor file (ChaserStatus/), rewritten at most
+	// once a second from ProcessOpenGL and removed with the instance.
+	StatusWriter status;
+
+	// Resolume calls the parameter setters on its own threads ("Input
+	// Controller" for a dropdown click, MIDI, OSC) while ProcessOpenGL runs on
+	// the render thread. The Project setter reloads the sequence file and so
+	// rebuilds the same containers ProcessOpenGL is walking; unguarded, the two
+	// freed the same vector at once and took Arena down (Delayer crash,
+	// 2026-12-02). Every setter and ProcessOpenGL hold this. Recursive because
+	// UpdateProjectDropdownIfChanged calls SetFloatParameter from inside
+	// ProcessOpenGL.
+	std::recursive_mutex stateMutex;
+};
