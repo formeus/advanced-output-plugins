@@ -2,3 +2,7 @@ build/
 .DS_Store
 __pycache__/
 *.pyc
+
+# Local only, not part of the Advanced Output plugins repo (see CLAUDE.md)
+SliceEdge/
+MaskBlend/
