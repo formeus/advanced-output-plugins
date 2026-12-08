@@ -21,7 +21,7 @@ not in it, at the user's request:
   **local only**: listed in `.gitignore`, never committed (SliceEdge's older
   history is still in the git log). They still build exactly as before through
   the repo-root `vendor/ffgl`, `cmake/` and `scripts/`.
-- **ColorGrade** moved out to **`~/Documents/colorgrade`**, its own public
+- **ColorGrade** moved out to **`~/Documents/Resolume_colorgrade`**, its own public
   repository `planet-6/colorgrade`, with its own copies of the FFGL SDK
   submodule, `cmake/Info.plist.in` and `scripts/install_dev.sh`. Its
   `CLAUDE.md` moved with it; references to `ColorGrade/…` in this file and in
@@ -204,9 +204,9 @@ cmake --build Outliner/build --target install_dev
 cmake -S Tiler -B Tiler/build
 cmake --build Tiler/build --target install_dev
 
-# ColorGrade lives in ~/Documents/colorgrade (planet-6/colorgrade):
-#   cmake -S ~/Documents/colorgrade -B ~/Documents/colorgrade/build
-#   cmake --build ~/Documents/colorgrade/build --target install_dev
+# ColorGrade lives in ~/Documents/Resolume_colorgrade (planet-6/colorgrade):
+#   cmake -S ~/Documents/Resolume_colorgrade -B ~/Documents/Resolume_colorgrade/build
+#   cmake --build ~/Documents/Resolume_colorgrade/build --target install_dev
 
 cmake -S Sampler -B Sampler/build
 cmake --build Sampler/build --target install_dev
@@ -231,7 +231,7 @@ cmake --build MaskBlend/build --target install_dev
 ```
 
 Tests: `Wiper/tools/run_tests.sh`, `Delayer/tools/run_tests.sh`, and
-`~/Documents/colorgrade/tools/run_tests.sh` for ColorGrade.
+`~/Documents/Resolume_colorgrade/tools/run_tests.sh` for ColorGrade.
 
 ### Builds are Release by default — except SliceEdge and ColorGrade
 
