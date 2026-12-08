@@ -1332,8 +1332,15 @@ async function exportPixelmap()
 	// The output can be more than one screen, and each has its own resolution
 	// and its own coordinate space -- which is exactly why the reference asks
 	// for a folder rather than a file name.
+	// Pogled pixelmapa: izvozijo se samo njegovi slici, ime datoteke ga nosi
+	// (da ne povozi izvoza za All), pri Output pa se zasloni brez slicev v
+	// pogledu izpustijo. Brez pogleda je vse natanko kot prej.
+	const viewName = activeViewObject() ? pixelmapViewName( p ) : '';
+	const screensInView = viewName
+		? pixelmapScreens().filter( sc => projectSlices().some( s => ( s.screenName || '' ) === sc.name && !isHidden( s ) ) )
+		: pixelmapScreens();
 	const targets = ( pm.view === 'output'
-		? pixelmapScreens().map( sc => ( { screenName: sc.name } ) )
+		? screensInView.map( sc => ( { screenName: sc.name } ) )
 		: [ { screenName: null } ] ).map( target => {
 		const { w, h } = pixelmapCanvasSize( target.screenName );
 		const label = target.screenName != null ? ( target.screenName || 'Screen' ) : 'Input';
@@ -1343,7 +1350,9 @@ async function exportPixelmap()
 			h,
 			pxW: Math.max( 1, Math.round( w ) ),
 			pxH: Math.max( 1, Math.round( h ) ),
-			stem: `${ sanitiseFileName( p.name ) } - ${ sanitiseFileName( label ) }`,
+			stem: viewName
+				? `${ sanitiseFileName( p.name ) } - ${ sanitiseFileName( viewName ) } - ${ sanitiseFileName( label ) }`
+				: `${ sanitiseFileName( p.name ) } - ${ sanitiseFileName( label ) }`,
 		};
 	} );
 

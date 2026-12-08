@@ -874,6 +874,58 @@ body.pixelmap-mode #labelModeWrap {
 	display: none;
 }
 
+/* Leca pogleda velja samo tam, kjer pogledi kaj pomenijo. */
+body.pixelmap-mode #stageViewWrap,
+body.directions-mode #stageViewWrap,
+body.views-mode #stageViewWrap {
+	display: none;
+}
+
+/* En stavek na vrhu platna: kaj zdaj klikneš. Nikoli ne prestreže klika. */
+#stageHint {
+	position: absolute;
+	top: 10px;
+	left: 50%;
+	transform: translateX(-50%);
+	max-width: calc(100% - 40px);
+	margin: 0;
+	padding: 4px 10px;
+	background: var(--panel);
+	color: var(--ink-2);
+	font-size: 12px;
+	line-height: 1.35;
+	text-align: center;
+	border-radius: var(--radius);
+	pointer-events: none;
+	z-index: 2;
+}
+
+#stageHint[hidden] {
+	display: none;
+}
+
+/* Trenutna sekvenca v spodnjem traku. */
+#seqNav {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	flex-shrink: 1;
+	min-width: 0;
+	max-width: 220px;
+}
+
+.seq-nav-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding: 0 4px;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--ink);
+	cursor: default;
+}
+
 /* The right-hand panels share one shape. */
 #sidebar,
 .side-panel {
@@ -900,9 +952,14 @@ body.pixelmap-mode #labelModeWrap {
 	min-height: 0;
 }
 
+/* Stranska vrstica v nacinu Sequences ima samo se sekvence. */
 #sequenceSection {
+	flex: 1;
+}
+
+#viewSection {
 	flex-shrink: 0;
-	max-height: 46%;
+	max-height: 40%;
 }
 
 #sliceSection {
@@ -995,6 +1052,7 @@ body.pixelmap-mode #labelModeWrap {
 /* Lists: rows on the row ground, black between them, the current one mint
    with dark letters -- Arena's selected column, used for every "current". */
 #sequenceList,
+#viewList,
 #sliceList,
 #envelopeList,
 #dirSliceList {
@@ -2305,7 +2363,9 @@ body.envelopes-mode #stageCanvas,
 body.envelopes-mode #canvasTools,
 body.envelopes-mode #stepBar,
 body.envelopes-mode #sidebar,
-body.factory-mode #sidebar {
+body.factory-mode #sidebar,
+body.views-mode #sidebar,
+body.views-mode #stepBar {
 	display: none;
 }
 
@@ -2314,8 +2374,33 @@ body.factory-mode #stageCanvas {
 }
 
 body.factory-mode #factoryPanel,
+body.views-mode #viewsPanel,
 body.envelopes-mode #envelopePanel {
 	display: flex;
+}
+
+#viewsPanel #sliceSection {
+	flex: 1;
+	min-height: 0;
+}
+
+/* Vrstica zaslona v seznamu slicev; slici pod njo so zamaknjeni. */
+#sliceList li.screen-row {
+	background: var(--tab);
+	font-weight: 600;
+}
+
+#sliceList li.screen-row .count {
+	margin-left: auto;
+}
+
+#sliceList li.in-screen {
+	padding-left: 18px;
+}
+
+#viewMeaning {
+	margin: 0;
+	padding: 6px 8px 0;
 }
 
 #envelopeList {

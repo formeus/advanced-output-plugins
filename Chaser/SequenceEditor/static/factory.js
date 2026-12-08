@@ -417,26 +417,9 @@ function renderFactoryPanel( force )
 	const panel = document.getElementById( 'factoryPanel' );
 	if( !panel )
 		return;
-	const seqs = projectSequences();
+	// Factory vedno dela na trenutni sekvenci; ta je izbrana v spodnjem traku
+	// (seqNav) in na strani Sequences, ne vec v lastnem izbirniku.
 	const seq = currentSequence();
-
-	const select = document.getElementById( 'factorySequenceSelect' );
-	select.innerHTML = '';
-	if( seqs.length === 0 )
-	{
-		const opt = document.createElement( 'option' );
-		opt.value = '';
-		opt.textContent = 'No sequences yet';
-		select.appendChild( opt );
-	}
-	seqs.forEach( ( s, i ) => {
-		const opt = document.createElement( 'option' );
-		opt.value = String( i );
-		opt.textContent = s.name;
-		select.appendChild( opt );
-	} );
-	select.value = seq ? String( state.currentSequenceIndex ) : '';
-	select.disabled = seqs.length === 0;
 
 	const f = shownFactory( seq );
 	const ids = [ 'factoryPresetSelect', 'factoryDirection', 'factoryBlock', 'factoryModulo', 'factoryPingPong', 'factoryShuffle', 'factoryReroll', 'factoryResetGrid', 'factoryFlipX', 'factoryFlipY', 'factoryMirrorX', 'factoryMirrorY' ];
@@ -501,13 +484,6 @@ function wireFactoryPanel()
 		if( el )
 			el.addEventListener( type, fn );
 	};
-	on( 'factorySequenceSelect', 'change', ( ev ) => {
-		const i = parseInt( ev.target.value, 10 );
-		if( isFinite( i ) )
-			selectSequence( i );
-		factoryUi.border = null;
-		renderFactoryPanel();
-	} );
 	on( 'factoryPresetSelect', 'change', ( ev ) => {
 		if( ev.target.value )
 			applyFactoryPreset( ev.target.value );

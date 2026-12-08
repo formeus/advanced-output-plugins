@@ -715,9 +715,11 @@ def write_per_project_sequences(sequences_path, project_plugins, healthy):
     ChaserSequences.json itself keeps meaning "whatever the editor has open",
     so every existing plugin instance goes on working with no change at all.
 
-    Only projects the user has ticked "in plugins" are here: with a dozen
-    projects, Resolume's own option control turns into an unreadable row of
-    slivers, so which ones are worth offering is the editor's decision.
+    Since 2026-12-08 the plugins no longer offer a Project choice (they all
+    play ChaserSequences.json, the project open in the editor, as Hybrid
+    Constructs' Chaser does), so the editor sends an empty list and this only
+    prunes the per-project files older saves left behind. The writing path is
+    kept so a client that still sends projects is not broken.
 
     `healthy` says whether this save came from a fully loaded editor. An EMPTY
     project_plugins is legitimate -- it means nothing is ticked -- but only if

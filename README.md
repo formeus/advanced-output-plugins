@@ -133,6 +133,15 @@ slice plugins mask by composition coordinates, so the effect needs to be able
 to see the whole canvas. (The blends go in a Blend Mode dropdown instead; see
 *Blend modes*.)
 
+**Which wall a plugin plays.** Every instance plays the project that is open in
+the Sequence Editor (switching project there switches every plugin within a
+frame, or on Publish in Hold), the way Hybrid Constructs' Chaser follows its
+app. There is no Project control on the panel any more: it is still there,
+hidden, so no other control moves in a saved composition, and whatever an older
+composition stored in it is ignored. One composition cannot drive two different
+walls with two different projects; put both walls' slices in one project and
+use **Views** to split them.
+
 One instance handles up to **1024 slices**; past that the rest are dropped and
 the plugin says so in Resolume's log. Every pixel is tested against every
 slice, so a very large wall costs real GPU time (roughly 2 ms a frame at 80
@@ -149,7 +158,6 @@ wins inside itself, the bigger one keeps the ring around it.
 
 | Parameter | |
 |---|---|
-| **Project** | Which saved slice snapshot to use. `Active (editor)` follows whatever the Sequence Editor has open. |
 | **Scaling** | `Mask` (default): the clip stays where it is and the slices cut it out. `Fill`: the whole frame is re-projected into every lit slice along the slice's own axes, keeping its aspect and cropping the overflow. `Stretch`: the same, ignoring the aspect. |
 | **Pattern** | Built-in step patterns, for when you don't want to author a sequence. Anything but `Off` wins over Sequence. |
 | **Sequence** | A sequence authored in the Sequence Editor. A project with none shows `All Slices`, which lights every slice — the effect is then a plain wall mask, never a black wall. |
@@ -159,11 +167,11 @@ wins inside itself, the bigger one keeps the ring around it.
 
 **Bumper** replaces Step with `Next` / `Previous` / `Blast` / `Blast Speed` /
 `Auto Reset` / `Reset Delay` / `Fade Speed` — press-and-go rather than
-animate-a-slider. Project, Scaling, Pattern, Sequence, Echoes, Sustain, Release
+animate-a-slider. Scaling, Pattern, Sequence, Echoes, Sustain, Release
 and Envelope are Chaser's.
 
 **Random** replaces Pattern/Sequence/Step with its own controls, in this
-order: `Project`, `View` (which part of the wall it draws from — see *Views*
+order: `View` (which part of the wall it draws from — see *Views*
 under the Sequence Editor), `Scaling`, `Max Slices` (1–32 lit at once, and
 never more than half the slices available), `Mode`, `Next`, `Speed`, then
 Chaser's `Echoes` / `Sustain` / `Release` / `Envelope`. In `Auto` mode it
@@ -171,7 +179,7 @@ reshuffles every Speed interval and `Next` forces one early (map it to a beat
 to land selections on it); in `Manual` it changes only on `Next`, and Speed is
 then each selection's fade length.
 
-**Outliner** takes Chaser's sequence controls (with a `View` after Project, no
+**Outliner** takes Chaser's sequence controls (with a `View` first, no
 Scaling and no Envelope) and adds the stroke itself. `Mode` picks how wide it
 is: `Pixel` uses `Width` (0–64 px, the same on every slice); `Filled` uses
 `Fill` (0–1, default 1), the fraction of the way to each slice's centre, so one
@@ -209,7 +217,7 @@ one, put Chaser after it on the same layer.
 
 | Parameter | |
 |---|---|
-| **Project / View** | Which wall, and which part of it, as in Random. |
+| **View** | Which part of the wall, as in Random. |
 | **Sample Mode** | `Center`: one sample at the slice's centre. `Average` (default): centre and four corners, a much steadier colour. `Blend`: the four corner colours blended across the slice in its own orientation, so a rotated slice gets a rotated gradient. |
 | **Color Mode** | `Color`, or `Luminance` for grey. |
 | **Show Original** | Off (default): black outside the slices. On: the clip there. |
@@ -218,7 +226,7 @@ one, put Chaser after it on the same layer.
 
 | Parameter | |
 |---|---|
-| **Project / Pattern / Sequence** | As Chaser. |
+| **Pattern / Sequence** | As Chaser. |
 | **Step** | Auto mode only: which step is wiping. Animate it, as with Chaser. |
 | **Mode** | `Auto`: Step drives the wipes. `Manual`: each `Next` wipes the next step once. The controls that don't apply in the current mode are hidden. |
 | **Next** | Manual only: start the next step's wipe now. Wipes overlap freely. |
@@ -240,7 +248,7 @@ that is the instant before the band enters, not a fault.
 
 | Parameter | |
 |---|---|
-| **Project / Pattern / Sequence** | As Chaser. Use a sequence with several steps: with one step (or `All Slices`) nothing is delayed. |
+| **Pattern / Sequence** | As Chaser. Use a sequence with several steps: with one step (or `All Slices`) nothing is delayed. |
 | **Delay** | 0–16, default 1: how late the **last** step plays, in `Unit`. Earlier steps are spread evenly between live and that. The label follows the unit. |
 | **Unit** | `Frames`, `Seconds` (default) or `Beats` (Resolume's BPM). |
 | **Quality** | 0–100 %, default 75: resolution of the stored history. The first step is always the live input at full resolution. |
@@ -292,6 +300,10 @@ place, and they need setting once:
 - **Tiler**: `View` after Project — everything after it one slot out.
 
 Chaser and Bumper only gained controls at the end (Envelope), so nothing moved.
+
+- **Every slice plugin and blend**: the **Project** control is hidden and
+  ignored (see *Which wall a plugin plays*). An instance that was set to a
+  project other than `Active (editor)` now plays whatever the editor has open.
 
 ### Advanced Output: the file the plugins actually read
 
@@ -354,21 +366,24 @@ Port 8765 by default; override with `CHASER_EDITOR_PORT`.
 The editor is drawn in Resolume Arena's own style, so it sits next to Arena as
 part of it. From the top down:
 
-- **The toolbar.** **Wall** picks the project; the `⋯` menu next to it holds *New project…*,
-  *Rename…*, *Delete…* and *Offer in the plugins' Project list* (projects not
-  offered are marked `(not in plugins)` in the dropdown). **Slices from** picks
+- **The toolbar.** **Project** picks the wall you work on, and it is also the
+  one every plugin plays; the `⋯` menu next to it holds *New project…*,
+  *Rename…* and *Delete…*. **Slices from** picks
   the source and **Refresh** pulls it in — an amber *Source changed* next to it
   means the source changed since the last pull. Then **Undo / Redo**,
   **Keys** (the keyboard shortcuts), the **Monitor** (see below) and the
   **Settings** gear (*Hold edits until Publish*, see *Live / Hold* below). In
   Hold an amber chip and **Publish** appear here, and a save that failed or a
   Hold that does not hold shows as a red chip.
-- Down the left, the **mode rail**: **Sequences**, **Factory**, **Directions**,
-  **Envelopes**, **Pixelmap**.
-- The wall itself, with zoom and slice-name controls in its bottom-right
-  corner (Envelopes shows its curve instead); the panel for the mode on the
+- Down the left, the **mode rail**, one page per job: **Sequences**, **Views**,
+  **Factory**, **Directions**, **Envelopes**, **Pixelmap**.
+- The wall itself, with the **View** lens, zoom and slice-name controls in its
+  bottom-right corner (Envelopes shows its curve instead) and, at the top, one
+  line saying what a click does right now (an empty step, an empty view, a
+  project with no slices yet); the panel for the mode on the
   right; and the step bar (Sequences, Factory) or the map/export bar
-  (Pixelmap) at the bottom. The step bar's lower row also names the slices the
+  (Pixelmap) at the bottom. The step bar always names the sequence you are
+  editing, with `‹` / `›` (or `↑` / `↓`) to change it, in Factory too. The step bar's lower row also names the slices the
   current step lights and the slice under the pointer (and, while you drag a
   box or a step, what letting go will do).
 - **The status line** at the very bottom: `Live · Resolume plays "…"` (or what
@@ -376,8 +391,19 @@ part of it. From the top down:
 
 ### Sequence mode
 
-Click **Refresh** to pull the current slices out of Advanced Output, then click
-slices in order to build a sequence. Sequences are saved to
+![Sequence mode](docs/screenshots/editor-sequences.png)
+
+Click **Refresh** to pull the current slices out of Advanced Output. **New** in
+the Sequences panel makes an empty sequence straight away, as long as the
+current one (16 steps when there is none), so every sequence of a project has
+the same length and switching between them in Resolume does not jump in tempo.
+Double-click a name to rename it. The `⋯` menu next to New offers the other
+ways in: *New empty sequence*, *New from Factory…*, *Duplicate current*,
+*Import from another project…*. Then click slices in order to build the
+sequence; while a step is empty the line at the top of the wall says so.
+
+![A new sequence: the hint says what to click](docs/screenshots/editor-new-sequence.png)
+ Sequences are saved to
 `ChaserSequences.json`, which is the file the plugins read. Lit slices are
 drawn in mint, Arena's "on" colour, with a dark bold name; selections on the
 wall are drawn white, so they never look lit.
@@ -457,6 +483,7 @@ Keys in Sequence mode:
 | Key | Action |
 |---|---|
 | `←` / `→` | previous / next step |
+| `↑` / `↓` | previous / next sequence |
 | `⇧←` / `⇧→` | move the current step left / right |
 | `1`–`9` | jump to a step |
 | `⌥→` / `⌥←` | add a step at the end / remove the last step |
@@ -475,8 +502,8 @@ steps, hiding/showing slices, views, Factory settings and grids, envelopes,
 creating/renaming/deleting/reordering sequences, projects and pixelmap
 settings, directions and imports, at least 100 steps back. Switching project
 in the dropdown clears the history. Inside a text field `⌘Z` undoes typing as
-usual. In the slice list only the eye button hides a slice; hidden slices are
-struck through and marked `hidden`. Questions that delete or overwrite
+usual. In the slice list (Views page) only the eye button hides a slice; hidden
+slices are struck through and marked `hidden`. Questions that delete or overwrite
 something (a sequence, a view, an envelope, steps, existing PNGs) open with
 **Cancel** focused, so `Enter` alone answers no.
 
@@ -500,10 +527,10 @@ and not at all while it is hidden.
 
 - **Live** (default, the setting off): every edit is written to the files the plugins play
   within a fraction of a second, and switching project repoints every plugin
-  instance on `Active (editor)`.
+  instance.
 - **Hold**: edits are still saved to `ChaserProjects.json`, but
-  `ChaserSequences.json` and the `ChaserSequences - <name>.json` files are left
-  as they are, and switching project repoints nothing. An amber
+  `ChaserSequences.json` is left as it is, and switching project repoints
+  nothing. An amber
   `HOLD · edits held` chip and a **Publish** button appear in the toolbar
   (Publish lights up when something is held back), and the status line names
   the project Resolume is playing. **Publish** writes them all; turning the
@@ -516,26 +543,50 @@ answers.
 
 ### Views
 
-The **View** picker in the Slices sidebar decides which slices the list, the
-wall and the Factory work with. **All** is the hidden list as it always was
-(every slice minus the hidden ones, stored as `hiddenSlices`). The `⋯` menu
-next to it makes more: *New view…* (starts with every slice visible in All),
-*Duplicate this view…*, *Rename…*, *Move up / down*, *Delete…*. In a custom
-view the eye adds a slice to the view or takes it out, and slices outside it
-are drawn dashed like hidden ones; hiding never changes a sequence, in any
-view. A slice that appears with a Refresh is visible in All and in no custom
-view until you add it.
+![Views page](docs/screenshots/editor-views.png)
 
-A sequence that lights slices the current view leaves out is marked with an
-eye-off pictogram and a count in the Sequences list, and the step readout names
-them. Every view is written into the plugins' files (`"views"`), and Random,
-Outliner, Tiler, Sampler and P6 Random Blend offer them in their **View**
-dropdown. They remember a view
-by name: renaming or deleting one makes those instances fall back to **All**.
+A view is a named set of slices: the left wing, the pillars, the frame. Views
+have their own page on the mode rail. The list on top always starts with
+**All**, then your own views; **New** makes one (starting with every slice
+visible in All), double-click renames it, and the `⋯` menu duplicates, moves
+or deletes the selected one. Below it are the slices of the selected view,
+with a sentence saying what the eye means there:
+
+- In **All**, a closed eye **hides the slice from every plugin**: it is never
+  lit and drops out of the hit test, so a slice underneath it becomes
+  reachable (stored as `hiddenSlices`).
+- In **your own view**, an open eye means the slice **belongs to the view**.
+  Plugins with a **View** control (Random, Outliner, Tiler, Sampler and P6
+  Random Blend) set to that view use only those slices.
+
+On this page the wall shows the selected view lit and everything outside it
+dashed. **Click a slice** to add it to the view or take it out (in All: hide or
+show it); a **box** dragged on empty space does the same for every slice whose
+centre it holds, as a group. Hiding never changes a sequence. A slice that
+appears with a Refresh is visible in All and in no view of your own until you
+add it.
+
+When the wall has several Advanced Output screens, the slice list is grouped
+by screen, and the eye on a screen's row adds or removes all of its slices at
+once.
+
+**A view as your working area.** On the Sequences and Factory pages the
+**View** picker in the wall's corner chooses the view you work in. Slices
+outside it are not drawn at all and the wall zooms to the view's slices, so
+screens you never sequence (say two screens that only carry a live feed) are
+simply gone while you build chases. The editor remembers the working view per
+project. It is only how you look at the wall: it changes nothing in Resolume,
+and editing a different view on the Views page does not change it. To keep
+those screens away from the plugins too, hide them in **All** instead. A sequence that lights slices the current view leaves out is marked with
+an eye-off pictogram and a count in the Sequences list, and the step readout
+names them. Plugins remember a view by name: renaming or deleting one makes
+those instances fall back to **All**.
 
 ### Factory mode
 
-Generates the current sequence from a grid laid over the wall. The visible
+![Factory mode](docs/screenshots/editor-factory.png)
+
+Generates the current sequence (the one named in the step bar) from a grid laid over the wall. The visible
 slices of the current view are clustered into rows and columns by their centre
 points; **drag** a border to move it, click one and press `Delete` to remove
 it, `⌥`-drag a border to pull out a copy, or `⌥`-drag on the wall to draw a new
@@ -616,6 +667,16 @@ any other.
 Draws every slice as an LED test card and exports the lot as a PNG, for Input
 (composition-sized) or Output (one file per screen). Files go to
 `~/Documents/Resolume Arena/Pixelmaps` unless you set another folder.
+
+![Pixelmap mode, drawing only the view without the live-feed screens](docs/screenshots/editor-pixelmap.png)
+
+**View** next to the Map choice picks which slices go on the map: **All**, or
+one of the project's views. Screens that overlap on the composition (a live
+feed laid over the wall, say) then stop landing on top of each other: make a
+view without them and export that. A view's files carry its name
+(`Demo wall - Chases - Input.png`), so they never overwrite the All export, and
+in Output a screen with no slice in the view gets no file. The choice is saved
+with the project; with **All** the export is exactly what it always was.
 
 The inspector on the right has two tabs. **Slices** edits the selection —
 click, ⇧-click, or drag a lasso on the canvas (`Esc` deselects) — or, with

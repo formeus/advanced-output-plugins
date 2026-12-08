@@ -71,6 +71,11 @@ const state = {
 	// project's `views`. Navigation, not document: never undone, never saved,
 	// back to All on a project switch.
 	activeView: '',
+	// Delovni pogled (leca v kotu platna) in pogled, ki ga urejas na strani
+	// Views, sta locena: urejanje drugega pogleda ne sme zamenjati pogleda,
+	// v katerem delas sekvence. activeView je tisti od obeh, ki velja zdaj.
+	lensView: '',
+	pageView: '',
 };
 
 const canvas = document.getElementById( 'stageCanvas' );
@@ -119,10 +124,24 @@ function activeViewObject()
 {
 	// Directions too: a direction belongs to the slice NAME, the same in
 	// every view, and the plugins drop only what is hidden in All.
-	if( !state.activeView || state.mode === 'pixelmap' || state.mode === 'directions' )
+	if( state.mode === 'directions' )
 		return null;
 	const p = project();
-	return ( p && p.views.find( v => v.name === state.activeView ) ) || null;
+	if( !p )
+		return null;
+	// Pixelmap ima svoj pogled, shranjen v projektu (pixelmap.sliceView), ker
+	// odloca, kaj je na izvozenem PNG-ju; prazen = All = izvoz kot doslej.
+	const name = state.mode === 'pixelmap' ? pixelmapViewName( p ) : state.activeView;
+	if( !name )
+		return null;
+	return p.views.find( v => v.name === name ) || null;
+}
+
+// Samo bere: pixelmapState() bi ob tem pripel privzete kljuce v dokument.
+function pixelmapViewName( p )
+{
+	const pm = p && p.pixelmap;
+	return pm && typeof pm.sliceView === 'string' ? pm.sliceView : '';
 }
 
 function isHiddenName( name, forProject )
@@ -409,28 +428,13 @@ function pluginPayload( forProject )
 	return out;
 }
 
-// Every EXPOSED project's payload, for the per-project ChaserSequences files
-// the plugins' Project dropdown reads. ChaserSequences.json still holds the
-// active project, so existing plugin instances are unaffected.
-//
-// Filtered rather than "all projects" because Resolume renders an option
-// parameter as a row of segments while they fit, and a dozen projects turns
-// that row into unreadable slivers. Which projects are worth offering to the
-// plugins is a decision only the person running the show can make, so it is
-// made here -- an archive of finished walls shouldn't clutter the panel.
+// Plugini od 2026-12-08 nimajo vec izbire projekta (kot Hybrid Chaser): vsi
+// igrajo ChaserSequences.json, tj. projekt, ki je odprt tukaj. Prazen seznam
+// pove strezniku, da pobrise stare "ChaserSequences - <ime>.json", ki jih nihce
+// vec ne bere.
 function allProjectPayloads()
 {
-	return state.projects
-		.filter( p => isExposed( p ) )
-		.map( p => ( { name: p.name, plugin: pluginPayload( p ) } ) );
-}
-
-// Projects saved before this existed have no flag and stay exposed, which is
-// exactly what they did before -- opting out is the new capability, so the
-// default must be the old behaviour.
-function isExposed( p )
-{
-	return !p || p.exposeToPlugins !== false;
+	return [];
 }
 
 
@@ -612,9 +616,6 @@ function newProject( name, slices )
 		// Per-slice Wiper / Outliner directions, by slice name, non-auto
 		// only -- the plugins' own shape (see directions.js).
 		directions: [],
-		// Offered in the plugins' Project dropdown. New projects are exposed;
-		// you untick the ones you don't want cluttering the panel.
-		exposeToPlugins: true,
 		pixelmap: newPixelmapState(),
 	};
 }
@@ -677,9 +678,6 @@ async function loadState()
 			views: normaliseViews( p.views ),
 			// Absent on projects saved before Directions -> every slice Auto.
 			directions: normaliseDirections( p.directions ),
-			// Absent on projects saved before this existed -> exposed, i.e.
-			// unchanged behaviour.
-			exposeToPlugins: p.exposeToPlugins !== false,
 			// Projects saved before pixelmaps existed have no settings; a null
 			// here is picked up lazily by pixelmapState() rather than needing a
 			// migration pass.
@@ -1247,8 +1245,7 @@ function restoreUndoEntry( entry )
 	const names = new Set( projectSlices().map( s => s.sliceName ) );
 	state.selection = entry.ui.selection.filter( n => names.has( n ) );
 	// A view the restore took away (an undone "New view") falls back to All.
-	if( state.activeView && !( project() && project().views.some( v => v.name === state.activeView ) ) )
-		state.activeView = '';
+	applyViewForMode();
 	repairAnchorsAfterRestore();
 	envUi.selected = new Set();// anchor indices may name other anchors now
 	undoBaseline = undoSnapshot();
@@ -1463,11 +1460,21 @@ function computeTransform()
 		return;
 	}
 	// Fit to every slice, hidden ones included, so toggling visibility
-	// never makes the whole stage jump around under the cursor.
-	const minX = Math.min( ...slices.map( s => s.minX ) );
-	const minY = Math.min( ...slices.map( s => s.minY ) );
-	const maxX = Math.max( ...slices.map( s => s.maxX ) );
-	const maxY = Math.max( ...slices.map( s => s.maxY ) );
+	// never makes the whole stage jump around under the cursor. Izjema je
+	// delovni pogled po meri zunaj strani Views: tam se vidnost ne spreminja,
+	// zato platno zapolnijo samo slici pogleda (npr. brez zaslonov za live
+	// feed).
+	let fitSlices = slices;
+	if( state.mode !== 'views' && activeViewObject() )
+	{
+		const inView = slices.filter( s => !isHidden( s ) );
+		if( inView.length > 0 )
+			fitSlices = inView;
+	}
+	const minX = Math.min( ...fitSlices.map( s => s.minX ) );
+	const minY = Math.min( ...fitSlices.map( s => s.minY ) );
+	const maxX = Math.max( ...fitSlices.map( s => s.maxX ) );
+	const maxY = Math.max( ...fitSlices.map( s => s.maxY ) );
 	const w = Math.max( 1, maxX - minX );
 	const h = Math.max( 1, maxY - minY );
 	transform = viewTransform( fitRect( minX, minY, w, h ) );
@@ -1668,7 +1675,7 @@ canvas.addEventListener( 'wheel', ( ev ) => {
 	const k = canvasScale();
 	panBy( -ev.deltaX * unit * k, -ev.deltaY * unit * k );
 	// The wall moved under a still pointer: what it points at changed.
-	if( state.mode === 'sequences' && !paint && !box )
+	if( ( state.mode === 'sequences' || state.mode === 'views' ) && !paint && !box )
 	{
 		const [ x, y ] = canvasPoint( ev );
 		const hit = hitTestSlice( x, y );
@@ -1710,7 +1717,7 @@ function updateCanvasCursor()
 		cursor = 'grabbing';
 	else if( spaceHeld )
 		cursor = 'grab';
-	else if( ( state.mode === 'sequences' || state.mode === 'directions' ) && projectSlices().length > 0 )
+	else if( ( state.mode === 'sequences' || state.mode === 'views' || state.mode === 'directions' ) && projectSlices().length > 0 )
 		cursor = hoverSliceName ? 'pointer' : 'crosshair';// crosshair = a box starts here
 	if( canvas.style.cursor !== cursor )
 		canvas.style.cursor = cursor;
@@ -1841,12 +1848,12 @@ function polygonArea( pts )
 // biggest-first so a smaller slice nested inside a bigger one always draws
 // on top of it. Draw the array as given; hit-test it in reverse, matching
 // the existing "last drawn = on top = clicked first" rule.
-function visibleSlicesBigToSmall( slices )
+function visibleSlicesBigToSmall( slices, includeHidden )
 {
 	const withPts = [];
 	for( const s of slices )
 	{
-		if( isHidden( s ) )
+		if( !includeHidden && isHidden( s ) )
 			continue;
 		const pts = transformedVertices( s );
 		if( !pts )
@@ -2060,6 +2067,7 @@ function drawHoverTag( name )
 
 function render()
 {
+	renderStageHint();
 	if( state.mode === 'pixelmap' )
 	{
 		renderPixelmapPreview();
@@ -2089,7 +2097,11 @@ function render()
 	// Directions draws the wall unlit: nothing there is about a step, and
 	// mint means lit there.
 	const dirMode = state.mode === 'directions';
-	const activeNames = new Set( seq && !dirMode ? ( seq.steps[ state.currentStep ] || [] ) : [] );
+	// Views: prizgan = v izbranem pogledu (v All: viden pluginom); korak tu
+	// ni pomemben.
+	const activeNames = state.mode === 'views'
+		? new Set( visibleSlices().map( s => s.sliceName ) )
+		: new Set( seq && !dirMode ? ( seq.steps[ state.currentStep ] || [] ) : [] );
 	const litNames = [];
 	const stepsByName = state.mode === 'factory' ? factoryStepsByName( seq ) : null;
 
@@ -2243,9 +2255,13 @@ function render()
 	ctx.strokeStyle = STAGE.hiddenEdge;
 	ctx.lineWidth = 1.5 * devicePixelRatio;
 	const hiddenLabels = [];
+	// V delovnem pogledu po meri (zunaj strani Views) slicev zunaj pogleda
+	// sploh ne risemo: pri urejanju sekvenc jih ne potrebujes. Na strani Views
+	// ostanejo crtkani, ker jih tam dodajas.
+	const dropOutside = state.mode !== 'views' && !!activeViewObject();
 	for( const s of slices )
 	{
-		if( !isHidden( s ) )
+		if( !isHidden( s ) || dropOutside )
 			continue;
 		const pts = transformedVertices( s );
 		if( !pts )
@@ -2389,7 +2405,8 @@ function hitTestSlice( mouseX, mouseY )
 	// Reverse of render()'s draw order: smallest/topmost slice first, so
 	// clicking inside a small slice nested in a bigger one selects the
 	// small one, matching what's actually drawn on top.
-	const ordered = visibleSlicesBigToSmall( projectSlices() );
+	// Na strani Views so klikljivi tudi skriti slici: klik jih vrne v pogled.
+	const ordered = visibleSlicesBigToSmall( projectSlices(), state.mode === 'views' );
 	for( let i = ordered.length - 1; i >= 0; --i )
 	{
 		const { s, pts } = ordered[ i ];
@@ -2475,10 +2492,22 @@ function endPaint()
 }
 
 canvas.addEventListener( 'mousedown', ( ev ) => {
-	if( state.mode !== 'sequences' || ev.button !== 0 )
+	if( ( state.mode !== 'sequences' && state.mode !== 'views' ) || ev.button !== 0 )
 		return;
 	const [ mouseX, mouseY ] = canvasPoint( ev );
 	const hit = hitTestSlice( mouseX, mouseY );
+	if( state.mode === 'views' )
+	{
+		// Views: klik doda slice izbranemu pogledu ali ga odvzame (v All ga
+		// skrije pred vsemi plugini). Okvir na praznem delu naredi isto za
+		// vse ujete slice, kot skupina.
+		ev.preventDefault();
+		if( hit )
+			setSliceHidden( hit.sliceName, !isHidden( hit ) );
+		else
+			box = { x0: mouseX, y0: mouseY, x1: mouseX, y1: mouseY, active: false, action: 'hide' };
+		return;
+	}
 	if( !hit )
 	{
 		// Empty canvas: a box. It only becomes one once it has moved, so a
@@ -2504,7 +2533,7 @@ canvas.addEventListener( 'mousedown', ( ev ) => {
 } );
 
 canvas.addEventListener( 'mousemove', ( ev ) => {
-	if( state.mode !== 'sequences' && state.mode !== 'factory' && state.mode !== 'directions' )
+	if( state.mode !== 'sequences' && state.mode !== 'views' && state.mode !== 'factory' && state.mode !== 'directions' )
 		return;
 	const [ mouseX, mouseY ] = canvasPoint( ev );
 	if( paint )
@@ -2551,7 +2580,7 @@ canvas.addEventListener( 'mouseleave', () => {
 	if( hoverSliceName === null )
 		return;
 	hoverSliceName = null;
-	if( ( state.mode === 'sequences' || state.mode === 'factory' || state.mode === 'directions' ) && !box )
+	if( ( state.mode === 'sequences' || state.mode === 'views' || state.mode === 'factory' || state.mode === 'directions' ) && !box )
 		render();
 } );
 
@@ -2588,7 +2617,8 @@ let box = null;// { x0, y0, x1, y1, active, action } in canvas pixels
 
 function boxActionFor( ev )
 {
-	if( ev.altKey )
+	// Na strani Views okvir vedno pomeni vidnost.
+	if( state.mode === 'views' || ev.altKey )
 		return 'hide';
 	if( ev.metaKey || ev.ctrlKey )
 		return 'off';
@@ -2920,6 +2950,7 @@ function hasFiles( ev )
 
 const kModes = [
 	[ 'sequences', 'modeSequencesBtn' ],
+	[ 'views', 'modeViewsBtn' ],
 	[ 'factory', 'modeFactoryBtn' ],
 	[ 'directions', 'modeDirectionsBtn' ],
 	[ 'envelopes', 'modeEnvelopesBtn' ],
@@ -2933,6 +2964,8 @@ function setMode( mode )
 	if( mode !== state.mode )
 		stopPlay();// it animates a step bar that the next mode may not show
 	state.mode = mode;
+	applyViewForMode();
+	renderViewControls();// leca in seznam pokazeta pogled, ki velja zdaj
 	// One class per mode on body is the whole switch (style.css): which right
 	// panel, which bottom bar, which canvas. No DOM is rebuilt, so every
 	// mode keeps its scroll positions and selections.
@@ -2977,6 +3010,19 @@ function renderPixelmapToolbar()
 
 	document.getElementById( 'viewSelect' ).value = pm.view;
 
+	// Pogled pixelmapa: All + pogledi projekta. Ime, ki ga ni vec, kaze All.
+	const p = project();
+	const viewSel = document.getElementById( 'pixelmapViewSelect' );
+	viewSel.innerHTML = '';
+	for( const name of [ '' ].concat( p ? p.views.map( v => v.name ) : [] ) )
+	{
+		const opt = document.createElement( 'option' );
+		opt.value = name;
+		opt.textContent = name || 'All';
+		viewSel.appendChild( opt );
+	}
+	viewSel.value = activeViewObject() ? pixelmapViewName( p ) : '';
+
 	// The screen picker only exists because an Output map can be several
 	// screens, each with its own resolution and its own coordinate space. With
 	// one screen it is noise, so it hides itself.
@@ -3002,6 +3048,24 @@ function renderPixelmapToolbar()
 
 for( const [ m, id ] of kModes )
 	document.getElementById( id ).addEventListener( 'click', () => setMode( m ) );
+
+// Pogled pixelmapa je del dokumenta (odloca o izvozu), zato gre skozi
+// scheduleSave(): undo, Hold in varovalka za nikoli nalozeno stanje veljajo.
+document.getElementById( 'pixelmapViewSelect' ).addEventListener( 'change', ( ev ) => {
+	const pm = pixelmapState();
+	if( !pm )
+		return;
+	if( ev.target.value )
+		pm.sliceView = ev.target.value;
+	else
+		delete pm.sliceView;
+	state.selection = state.selection.filter( n => !isHiddenName( n ) );
+	renderPixelmapToolbar();
+	renderInspector();
+	renderExportInfo();
+	render();
+	scheduleSave();
+} );
 
 document.getElementById( 'viewSelect' ).addEventListener( 'change', ( ev ) => {
 	const pm = pixelmapState();
@@ -3116,10 +3180,88 @@ function uniqueViewName( base, except )
 	}
 }
 
+const kLensKey = 'chaserEditor.lensViews';
+
+function viewExists( name )
+{
+	const p = project();
+	return !!name && !!p && p.views.some( v => v.name === name );
+}
+
+// Delovni pogled si zapomni za vsak projekt posebej, v localStorage: je
+// udobje gledalca (kot zoom ali imena na steni), ne del dokumenta, zato ga ne
+// pise v ChaserProjects.json in ga undo ne vraca.
+function storeLensView()
+{
+	const p = project();
+	if( !p )
+		return;
+	try
+	{
+		const map = JSON.parse( localStorage.getItem( kLensKey ) || '{}' ) || {};
+		if( state.lensView )
+			map[ p.name ] = state.lensView;
+		else
+			delete map[ p.name ];
+		localStorage.setItem( kLensKey, JSON.stringify( map ) );
+	}
+	catch ( e )
+	{
+		// zasebno okno ali blokiran storage: pogled velja le do ponovnega zagona
+	}
+}
+
+function storedLensView()
+{
+	const p = project();
+	if( !p )
+		return '';
+	try
+	{
+		const map = JSON.parse( localStorage.getItem( kLensKey ) || '{}' ) || {};
+		return typeof map[ p.name ] === 'string' ? map[ p.name ] : '';
+	}
+	catch ( e )
+	{
+		return '';
+	}
+}
+
+// Kateri pogled velja v trenutnem nacinu; imena, ki jih ni vec, padejo na All.
+function applyViewForMode()
+{
+	if( !viewExists( state.pageView ) )
+		state.pageView = '';
+	if( !viewExists( state.lensView ) )
+		state.lensView = '';
+	state.activeView = state.mode === 'views' ? state.pageView : state.lensView;
+}
+
+// Nov ali zamenjan projekt: stran Views zacne na All, delovni pogled pa je
+// tisti, ki si ga je ta projekt zapomnil.
+function resetViewsForProject()
+{
+	state.pageView = '';
+	state.lensView = storedLensView();
+	applyViewForMode();
+}
+
 function setActiveView( name )
 {
 	const p = project();
-	state.activeView = p && p.views.some( v => v.name === name ) ? name : '';
+	const valid = p && p.views.some( v => v.name === name ) ? name : '';
+	let refit = false;
+	if( state.mode === 'views' )
+		state.pageView = valid;
+	else
+	{
+		refit = state.lensView !== valid;
+		state.lensView = valid;
+		storeLensView();
+	}
+	state.activeView = valid;
+	if( refit )
+		resetView( state.mode );// platno se prilagodi slicem novega pogleda
 	factoryUi.border = null;
 	renderViewControls();
 	renderSliceList();
@@ -3135,15 +3277,16 @@ function renderViewControls()
 	if( !select || !p )
 		return;
 	select.innerHTML = '';
+	// Leca v kotu platna: "View: X", da je jasno, kaj izbira.
 	const all = document.createElement( 'option' );
 	all.value = '';
-	all.textContent = 'All';
+	all.textContent = 'View: All';
 	select.appendChild( all );
 	for( const v of p.views )
 	{
 		const opt = document.createElement( 'option' );
 		opt.value = v.name;
-		opt.textContent = v.name;
+		opt.textContent = `View: ${ v.name }`;
 		select.appendChild( opt );
 	}
 	if( state.activeView && !p.views.some( v => v.name === state.activeView ) )
@@ -3155,6 +3298,49 @@ function renderViewControls()
 	document.getElementById( 'deleteViewBtn' ).disabled = !custom;
 	document.getElementById( 'moveViewUpBtn' ).disabled = !custom || i <= 0;
 	document.getElementById( 'moveViewDownBtn' ).disabled = !custom || i >= p.views.length - 1;
+	document.getElementById( 'duplicateViewBtn' ).disabled = false;
+	renderViewList();
+}
+
+// Seznam pogledov na strani Views: All vedno prvi (ni ga mogoce izbrisati ali
+// premakniti), nato pogledi po meri. Klik izbere, dvoklik preimenuje.
+function renderViewList()
+{
+	const list = document.getElementById( 'viewList' );
+	const p = project();
+	if( !list || !p )
+		return;
+	list.innerHTML = '';
+	const total = p.slices.length;
+	const rows = [ { name: '', label: 'All', count: p.slices.filter( s => p.hiddenSlices.indexOf( s.sliceName ) < 0 ).length } ]
+		.concat( p.views.map( v => ( { name: v.name, label: v.name, count: p.slices.filter( s => v.slices.indexOf( s.sliceName ) >= 0 ).length } ) ) );
+	for( const r of rows )
+	{
+		const li = document.createElement( 'li' );
+		li.className = 'sequence-row view-item' + ( r.name === state.activeView ? ' current' : '' );
+		if( r.name === state.activeView )
+			li.setAttribute( 'aria-current', 'true' );
+		const name = document.createElement( 'span' );
+		name.className = 'sequence-name';
+		name.textContent = r.label;
+		name.title = r.name ? 'Click to edit this view, double-click to rename' : 'Every slice the plugins see. Hiding a slice here hides it from every plugin.';
+		const count = document.createElement( 'span' );
+		count.className = 'step-count';
+		count.innerHTML = `${ r.count }/${ total }<span class="unit"> slices</span>`;
+		li.appendChild( name );
+		li.appendChild( count );
+		li.addEventListener( 'click', () => setActiveView( r.name ) );
+		if( r.name )
+			li.addEventListener( 'dblclick', () => renameView() );
+		list.appendChild( li );
+	}
+	if( p.views.length === 0 )
+	{
+		const li = document.createElement( 'li' );
+		li.className = 'empty-row';
+		li.textContent = 'No views of your own yet. New makes one; Random, Outliner, Tiler and Sampler then offer it in their View list.';
+		list.appendChild( li );
+	}
 }
 
 {
@@ -3196,7 +3382,17 @@ async function renameView()
 	const name = await uiPrompt( `Rename view:\n\nPlugin instances that use "${ v.name }" fall back to All until you pick the new name in Resolume.`, v.name );
 	if( !name || name.trim() === v.name || project() !== p || p.views.indexOf( v ) < 0 )
 		return;
+	const oldName = v.name;
 	v.name = uniqueViewName( name.trim(), v );
+	if( state.lensView === oldName )
+	{
+		state.lensView = v.name;
+		storeLensView();
+	}
+	if( state.pageView === oldName )
+		state.pageView = v.name;
+	if( p.pixelmap && p.pixelmap.sliceView === oldName )
+		p.pixelmap.sliceView = v.name;
 	state.activeView = v.name;
 	renderViewControls();
 	renderSliceList();
@@ -3215,6 +3411,13 @@ async function deleteView()
 	if( project() !== p || i < 0 )
 		return;
 	p.views.splice( i, 1 );
+	if( p.pixelmap && p.pixelmap.sliceView === v.name )
+		delete p.pixelmap.sliceView;
+	if( state.lensView === v.name )
+	{
+		state.lensView = '';
+		storeLensView();
+	}
 	setActiveView( '' );
 	scheduleSave();
 }
@@ -3282,12 +3485,38 @@ function renderSliceList()
 	countEl.title = inView
 		? `${ visible } of ${ slices.length } slices are in the view "${ state.activeView }"`
 		: `${ visible } of ${ slices.length } slices visible to the plugins`;
+	// Oko pomeni v All in v pogledu po meri dve razlicni stvari; naslov in
+	// stavek pod njim to povesta, namesto da bi moral uporabnik vedeti.
+	const title = document.getElementById( 'sliceSectionTitle' );
+	if( title )
+		title.textContent = inView ? `Slices in "${ state.activeView }"` : 'Slices in All';
+	const meaning = document.getElementById( 'viewMeaning' );
+	if( meaning )
+		meaning.textContent = inView
+			? `Open eye = in this view. Plugins with a View control (Random, Outliner, Tiler, Sampler) set to "${ state.activeView }" use only these slices. Click a slice on the wall or its eye to add or remove it.`
+			: 'Closed eye = hidden from every plugin: never lit, and out of the way of the slices under it. Click a slice on the wall or its eye to hide or show it.';
 
-	slices.forEach( ( s ) => {
+	// Razdeljeno po zaslonih iz Advanced Outputa, ko jih je vec: cel zaslon
+	// (npr. dva zaslona za live feed) se doda ali odvzame z enim klikom.
+	const screenNames = [ ...new Set( slices.map( s => s.screenName || '' ) ) ];
+	const grouped = screenNames.length > 1;
+	let lastScreen = null;
+	// Po zaslonih zdruzeno, tudi ce so slici v XML pomesani.
+	const ordered = grouped ? screenNames.flatMap( sc => slices.filter( x => ( x.screenName || '' ) === sc ) ) : slices;
+
+	ordered.forEach( ( s ) => {
+		const screen = s.screenName || '';
+		if( grouped && screen !== lastScreen )
+		{
+			lastScreen = screen;
+			list.appendChild( screenRow( screen, slices.filter( x => ( x.screenName || '' ) === screen ), inView ) );
+		}
 		const li = document.createElement( 'li' );
 		const hidden = isHidden( s );
 		if( hidden )
 			li.classList.add( 'hidden-slice' );
+		if( grouped )
+			li.classList.add( 'in-screen' );
 
 		// Only the marker toggles. The whole row used to, and hiding a slice
 		// is LIVE on the wall (the plugins drop it within a frame), so a stray
@@ -3320,6 +3549,42 @@ function renderSliceList()
 		}
 		list.appendChild( li );
 	} );
+}
+
+// Vrstica zaslona v seznamu slicev: oko velja za vse slice tega zaslona,
+// kot skupina (ce je kateri viden, se vsi skrijejo, sicer se vsi pokazejo).
+function screenRow( screen, members, inView )
+{
+	const li = document.createElement( 'li' );
+	li.className = 'screen-row';
+	const names = members.map( s => s.sliceName );
+	const shown = members.filter( s => !isHidden( s ) ).length;
+	const anyShown = shown > 0;
+	const eye = document.createElement( 'button' );
+	eye.className = 'eye';
+	eye.innerHTML = iconHtml( anyShown ? 'eye' : 'eye-off' );
+	const label = screen || 'Screen';
+	eye.title = inView
+		? ( anyShown ? `Take every slice of ${ label } out of this view` : `Add every slice of ${ label } to this view` )
+		: ( anyShown ? `Hide every slice of ${ label } from all plugins` : `Show every slice of ${ label }` );
+	eye.setAttribute( 'aria-label', eye.title );
+	eye.setAttribute( 'aria-pressed', anyShown ? 'true' : 'false' );
+	eye.addEventListener( 'click', () => {
+		if( setNamesHidden( names, anyShown ) )
+			afterVisibilityEdit();
+	} );
+	const name = document.createElement( 'span' );
+	name.className = 'slice-name';
+	name.textContent = label;
+	const count = document.createElement( 'span' );
+	count.className = 'count';
+	count.textContent = `${ shown }/${ members.length }`;
+	li.appendChild( eye );
+	li.appendChild( name );
+	li.appendChild( count );
+	if( !anyShown )
+		li.classList.add( 'hidden-slice' );
+	return li;
 }
 
 // Hides (or shows) slices in the ACTIVE view: All edits hiddenSlices, a
@@ -3432,7 +3697,7 @@ function renderSequenceList()
 	{
 		const li = document.createElement( 'li' );
 		li.className = 'empty-row';
-		li.textContent = 'No sequences yet — New makes one.';
+		li.textContent = 'No sequences yet. New makes an empty one to click slices into; ⋯ offers the Factory and Import.';
 		list.appendChild( li );
 	}
 
@@ -3565,16 +3830,31 @@ document.getElementById( 'remapBtn' ).addEventListener( 'click', async () => {
 		: 'Nothing changed — every step already lands on the slice nearest its recorded position.' );
 } );
 
-document.getElementById( 'newSequenceBtn' ).addEventListener( 'click', async () => {
+// Nova sekvenca brez okna za ime (kot v Hybrid Chaserju); ime se spremeni z
+// dvoklikom. Dolga je kot trenutna, sicer 16 korakov: Step v pluginih pokrije
+// en cel prehod, zato bi sekvence razlicnih dolzin ob preklopu skocile v tempu.
+function newEmptySequence()
+{
 	const p = project();
 	if( !p )
 		return;
-	const name = await uiPrompt( 'New sequence name:', `Sequence ${ p.sequences.length + 1 }` );
-	if( !name || project() !== p )
-		return;
-	p.sequences.push( { name: uniqueSequenceName( name.trim() ), steps: [ [] ], anchors: [ [] ] } );
+	const current = currentSequence();
+	const length = current ? Math.max( 1, current.steps.length ) : 16;
+	const steps = Array.from( { length }, () => [] );
+	p.sequences.push( { name: uniqueSequenceName( `Sequence ${ p.sequences.length + 1 }` ), steps, anchors: steps.map( () => [] ) } );
 	selectSequence( p.sequences.length - 1 );
 	scheduleSave();
+}
+
+document.getElementById( 'newSequenceBtn' ).addEventListener( 'click', () => newEmptySequence() );
+document.getElementById( 'newEmptySequenceBtn' ).addEventListener( 'click', () => newEmptySequence() );
+document.getElementById( 'newFactorySequenceBtn' ).addEventListener( 'click', () => {
+	setMode( 'factory' );
+	newFactorySequence();
+} );
+document.getElementById( 'duplicateSequenceBtn' ).addEventListener( 'click', () => {
+	if( currentSequence() )
+		duplicateSequence( state.currentSequenceIndex );
 } );
 
 async function renameSequence( index )
@@ -3677,44 +3957,13 @@ function renderProjectSelect()
 	state.projects.forEach( ( p, i ) => {
 		const opt = document.createElement( 'option' );
 		opt.value = String( i );
-		// Says which projects reach the plugins without opening each one. In
-		// words: a native <option> can't hold a pictogram, and the old ◉/○
-		// glyphs meant nothing until you knew the code.
-		opt.textContent = isExposed( p ) ? p.name : `${ p.name } (not in plugins)`;
+		opt.textContent = p.name;
 		select.appendChild( opt );
 	} );
 	select.value = String( state.activeIndex );
-	renderExposeToggle();
 	renderCaptureInfo();
 	renderPluginMode();// the status line names the wall
 }
-
-// The "In plugins" tick for the current project, plus a running count so you
-// can tell how long the plugins' Project dropdown has got without opening
-// Resolume -- which is the whole thing this control exists to keep short.
-function renderExposeToggle()
-{
-	const box = document.getElementById( 'exposeCheckbox' );
-	const info = document.getElementById( 'exposeInfo' );
-	const p = project();
-	if( !p )
-		return;
-	box.checked = isExposed( p );
-	const exposed = state.projects.filter( isExposed ).length;
-	info.textContent = `${ exposed }/${ state.projects.length }`;
-	info.title = `${ exposed } of ${ state.projects.length } projects are offered in the plugins' Project dropdown`;
-}
-
-document.getElementById( 'exposeCheckbox' ).addEventListener( 'change', ( ev ) => {
-	const p = project();
-	if( !p )
-		return;
-	p.exposeToPlugins = ev.target.checked;
-	// Rewrites the per-project files immediately, so Resolume's dropdown
-	// follows within a frame -- the plugins watch the directory's mtime.
-	renderProjectSelect();
-	saveState();
-} );
 
 function renderCaptureInfo()
 {
@@ -3745,7 +3994,7 @@ document.getElementById( 'projectSelect' ).addEventListener( 'change', async ( e
 	state.currentSequenceIndex = 0;
 	state.currentStep = 0;
 	state.selection = [];
-	state.activeView = '';// views belong to a wall; another wall opens in All
+	resetViewsForProject();// pogledi pripadajo steni
 	renderProjectSelect();
 	renderSourceSelect();
 	renderViewControls();
@@ -3796,7 +4045,7 @@ document.getElementById( 'newProjectBtn' ).addEventListener( 'click', async () =
 	state.currentSequenceIndex = 0;
 	state.currentStep = 0;
 	state.selection = [];
-	state.activeView = '';
+	resetViewsForProject();
 	state.liveMtime = pulled.mtime;
 	renderProjectSelect();
 	renderSourceSelect();
@@ -3847,7 +4096,7 @@ document.getElementById( 'deleteProjectBtn' ).addEventListener( 'click', async (
 	state.currentSequenceIndex = 0;
 	state.currentStep = 0;
 	state.selection = [];
-	state.activeView = '';// views belong to a wall; another wall opens in All
+	resetViewsForProject();// pogledi pripadajo steni
 	renderProjectSelect();
 	renderSourceSelect();
 	renderViewControls();
@@ -4106,8 +4355,68 @@ document.getElementById( 'clearStepsBtn' ).addEventListener( 'click', async () =
 	scheduleSave();
 } );
 
+// Trenutna sekvenca v spodnjem traku, v vseh nacinih s trakom.
+function renderSeqNav()
+{
+	const nameEl = document.getElementById( 'seqNavName' );
+	if( !nameEl )
+		return;
+	const seqs = projectSequences();
+	const seq = currentSequence();
+	nameEl.textContent = seq ? seq.name : 'No sequence';
+	nameEl.title = seq ? `Sequence ${ state.currentSequenceIndex + 1 } of ${ seqs.length }: ${ seq.name } (double-click to rename)` : 'No sequences yet';
+	document.getElementById( 'prevSequenceBtn' ).disabled = seqs.length < 2;
+	document.getElementById( 'nextSequenceBtn' ).disabled = seqs.length < 2;
+}
+
+function stepSequence( delta )
+{
+	const n = projectSequences().length;
+	if( n < 2 )
+		return;
+	selectSequence( ( state.currentSequenceIndex + delta + n ) % n );
+	if( state.mode === 'factory' )
+		renderFactoryPanel();
+}
+
+document.getElementById( 'prevSequenceBtn' ).addEventListener( 'click', () => stepSequence( -1 ) );
+document.getElementById( 'nextSequenceBtn' ).addEventListener( 'click', () => stepSequence( +1 ) );
+document.getElementById( 'seqNavName' ).addEventListener( 'dblclick', () => {
+	if( currentSequence() )
+		renameSequence( state.currentSequenceIndex );
+} );
+
+// En stavek na vrhu platna, ki pove, kaj zdaj klikneš. Ne prestreze klika.
+function renderStageHint()
+{
+	const el = document.getElementById( 'stageHint' );
+	if( !el )
+		return;
+	let text = '';
+	const onWall = state.mode === 'sequences' || state.mode === 'views' || state.mode === 'factory';
+	if( onWall && projectSlices().length === 0 )
+		text = 'This project has no slices yet: choose where they come from in "Slices from" and press Refresh.';
+	else if( state.mode === 'sequences' )
+	{
+		const seq = currentSequence();
+		if( !seq )
+			text = 'No sequence yet: press New in the Sequences panel.';
+		else if( visibleSlices().length === 0 )
+			text = `The view "${ state.activeView || 'All' }" shows no slices: pick another view in the corner, or add slices to it on the Views page.`;
+		else if( !state.playing && ( seq.steps[ state.currentStep ] || [] ).length === 0 )
+			text = `Step ${ state.currentStep + 1 } is empty: click or drag across slices to light them${ autoAdvanceEnabled() ? ', then it moves on to the next step' : ', then pick the next step below' }.`;
+	}
+	else if( state.mode === 'views' )
+		text = state.activeView
+			? `Editing the view "${ state.activeView }": click slices (or drag a box) to add or remove them.`
+			: 'Editing All: click a slice (or drag a box) to hide it from every plugin; click again to bring it back.';
+	el.textContent = text;
+	el.hidden = !text;
+}
+
 function renderStepBar()
 {
+	renderSeqNav();
 	const seq = currentSequence();
 	const container = document.getElementById( 'stepButtons' );
 	container.innerHTML = '';
@@ -5096,12 +5405,18 @@ window.addEventListener( 'keydown', ( ev ) => {
 		return;
 	}
 	// Envelopes and Directions have their own keys (envelopes.js,
-	// directions.js) and no steps on screen.
-	if( state.mode === 'envelopes' || state.mode === 'directions' )
+	// directions.js) and no steps on screen; Views has no steps either.
+	if( state.mode === 'envelopes' || state.mode === 'directions' || state.mode === 'views' )
 		return;
 
 	const seq = currentSequence();
-	if( ( ev.key === 'ArrowLeft' || ev.key === 'ArrowRight' ) && ev.shiftKey )
+	if( ( ev.key === 'ArrowUp' || ev.key === 'ArrowDown' ) && !ev.shiftKey )
+	{
+		// Gor/dol menja sekvenco, kot v Hybrid Chaserju.
+		ev.preventDefault();
+		stepSequence( ev.key === 'ArrowDown' ? 1 : -1 );
+	}
+	else if( ( ev.key === 'ArrowLeft' || ev.key === 'ArrowRight' ) && ev.shiftKey )
 	{
 		ev.preventDefault();
 		moveStep( ev.key === 'ArrowRight' ? 1 : -1 );
@@ -5222,6 +5537,8 @@ async function init()
 	restoreLabelMode();
 	renderViewControls();
 	renderEnvelopeList();
+	// Delovni pogled, ki si ga je zapomnil odprti projekt.
+	state.lensView = storedLensView();
 	setMode( 'sequences' );
 	resizeCanvas();
 	await saveState();

@@ -243,6 +243,12 @@ explained it. Adding a static file must never need a server restart again.
 
 ### Picking a project from inside the plugin
 
+> **Superseded on 2026-12-08: the plugins no longer offer a project.** The
+> `Project` control is hidden and ignored in all eleven plugins, every instance
+> plays `ChaserSequences.json`, and the editor writes no per-project files any
+> more (it prunes the old ones). Root `CLAUDE.md` → "The Project control is
+> hidden" has why. The rest of this section is the history of what was there.
+
 Asked for because several projects means several walls, and one composition
 can have instances driving different ones. **The plugins still do not know
 what a project is** — the rule in the box above stands. What changed is only
@@ -2188,7 +2194,8 @@ ChaserProjects.json (editor)                 every derived plugin file
   list, the canvas (slices outside the view are drawn dashed like hidden
   ones, and leave the hit test), box ⌥-hide, the step fill bars, the Factory
   and the lasso all follow it with no code of their own.
-- **Pixelmap ignores views** (`activeViewObject()` returns null there):
+- **Pixelmap ignores views** (`activeViewObject()` returns null there; since
+  2026-12-08 it has its own, see "Editor: Views page and the first click"):
   `drawPixelmap` filters with `isHidden()`, and the exported PNG must not
   depend on which view the slice list was left on.
 - **Hiding in a view never edits a sequence** (the "Hide all" wipe rule).
@@ -2515,3 +2522,72 @@ the code; `regress.js` is now 154 checks):
   tag only) — the "Names" setting has no effect here. `directions` is absent
   from the **derived** files when every slice is Auto; the project file keeps
   `directions: []`.
+
+## Editor: Views page and the first click (2026-12-08)
+
+A UX pass after the user found views and new sequences confusing ("ne ve
+uporabnik takoj kam klikne"), modelled on Hybrid Constructs' Chaser app
+(hybridconstructs.com/support/chaser: sequences, views, factory pages).
+
+- **Views is a mode** (`views-mode`, `#viewsPanel`, `#modeViewsBtn` second on
+  the rail). The old trap was that the same eye meant "hide from every plugin"
+  in All and "member of this view" in a custom view, with the view picked in a
+  dropdown above the list. Now the page has a view list (`#viewList`, All
+  first, click selects, double-click renames) and the slice list under a title
+  and a sentence (`#sliceSectionTitle`, `#viewMeaning`) that say which of the
+  two the eye means. `#sliceSection` moved here; the Sequences sidebar holds
+  only sequences.
+- **On the Views page the wall shows membership**: the view's slices are drawn
+  lit, the rest dashed; `hitTestSlice` includes hidden slices there
+  (`visibleSlicesBigToSmall( slices, includeHidden )`) so a click can bring one
+  back; a click is `setSliceHidden`, a box is always the group `hide` action
+  (`boxActionFor`). Same write path as the eye, so undo, Hold and the
+  never-loaded guard cover it (checked: click hides, `undo()` restores, the
+  plugin file follows).
+- **`#activeViewSelect` kept its ID** but moved into `#canvasTools` as a lens
+  ("View: X"), hidden in Pixelmap, Directions and Views.
+- **Working view vs the view being edited** (asked for: "two screens carry only
+  a live feed and I don't want them in the editor"). `state.lensView` (the
+  lens, Sequences/Factory) and `state.pageView` (selected on the Views page)
+  are separate; `state.activeView` is whichever applies in the current mode
+  (`applyViewForMode()`, called from `setMode`), so `isHidden()` and every
+  caller keep working unchanged. The lens is remembered **per project in
+  localStorage** (`chaserEditor.lensViews`, keyed by project name): it is a
+  viewer convenience like zoom, so it is not in `ChaserProjects.json` and not
+  in undo. With a custom lens, slices outside it are **not drawn at all**
+  (the dashed hidden pass is skipped) and `computeTransform()` fits to the
+  view's slices; on the Views page everything is still drawn and the fit
+  stays on the whole wall so toggling never moves it. `setActiveView` sets
+  `activeView` *before* `resetView()`, or the refit measures the old view.
+  Rename / delete keep `lensView` in step.
+- **Slice list grouped by Advanced Output screen** (`screenName`, already in
+  every snapshot) when there is more than one: a `screen-row` with a group eye
+  (any shown -> hide all, else show all, one undo step via `setNamesHidden`),
+  members indented, grouped even when the XML interleaves screens.
+- **New sequence asks nothing** (`newEmptySequence`): `Sequence N`, as many
+  steps as the current sequence or 16. The plugins' Step covers one whole pass,
+  so sequences of different lengths jump in tempo when switched (Hybrid's
+  manual warns about the same). `⋯` adds *New empty*, *New from Factory…*,
+  *Duplicate current* next to Import and Remap.
+- **`#seqNav`** in the transport row names the current sequence in Sequences
+  and Factory (`‹ ›`, `↑`/`↓`, double-click renames). The Factory's own
+  `#factorySequenceSelect` is gone: it was a second place to pick the sequence.
+- **`#stageHint`**: one line on top of the wall (`renderStageHint`, called
+  from `render()`), `pointer-events: none`: no slices yet, no sequence, an
+  empty view, an empty step, or what a click does on the Views page.
+- **Pixelmap has its own view** (asked for: overlapping screens such as a
+  live feed laid over the wall printed test cards on top of each other).
+  `pixelmap.sliceView` in the project (absent = All), picked in the map bar
+  (`#pixelmapViewSelect`), a document edit through `scheduleSave()` because it
+  decides what the PNG holds. `activeViewObject()` returns that view in
+  Pixelmap mode (it used to return null there), so `drawPixelmap`'s
+  `isHidden()` filter, the lasso and the logo preload follow it with no change
+  to the renderer. Read with `pixelmapViewName()`, never `pixelmapState()`,
+  which would attach defaults to the document. With a view, file stems become
+  `<project> - <view> - <Input|screen>` and Output skips screens with no slice
+  in it; **without one every name and every pixel is what it was** (the code
+  path is the old one). Rename and delete of a view keep `sliceView` in step.
+- Screenshots for the README come from a synthetic "Demo wall" project in a
+  scratch HOME (never the user's real project names, the repo is public),
+  shot with headless Chrome over CDP at 1440 x 900, device scale 2. Layout
+  checked at 900 x 600 in Sequences, Views and Factory: no sideways overflow.
