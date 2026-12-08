@@ -55,8 +55,6 @@ private:
 	// Not static any more: which sequence file this instance reads depends
 	// on the Project dropdown.
 	std::string ResolveSequenceFilePath() const;
-	// Keeps the Project dropdown in step with the files the editor writes.
-	void        UpdateProjectDropdownIfChanged();
 	void PushStepHistory( int stepIndex, std::chrono::steady_clock::time_point when );
 
 	ffglex::FFGLShader shader;
@@ -74,12 +72,6 @@ private:
 	// only what the dropdown shows and is re-derived when the list changes.
 	int         projectIndex = 0;
 	std::string selectedProjectName;
-
-	// Project list cache, gated on the Preferences directory's mtime so the
-	// dropdown follows the editor without re-listing every frame.
-	std::vector< std::string > lastProjectNames;
-	long long                  lastProjectDirStamp   = 0;
-	bool                       projectDirCheckedOnce = false;
 
 	// 0=Mask, 1=Fill, 2=Stretch (shader: ScaledSample). Defaults to MASK, not
 	// the reference product's Fill: Resolume stores a parameter in the .avc
@@ -164,8 +156,8 @@ private:
 	// the render thread. The Project setter reloads the sequence file and so
 	// rebuilds the same containers ProcessOpenGL is walking; unguarded, the two
 	// freed the same vector at once and took Arena down (Delayer crash,
-	// 2026-12-02). Every setter and ProcessOpenGL hold this. Recursive because
-	// UpdateProjectDropdownIfChanged calls SetFloatParameter from inside
-	// ProcessOpenGL.
+	// 2026-12-02). Every setter and ProcessOpenGL hold this. Recursive: nekoc je seznam
+	// projektov klical SetFloatParameter iz ProcessOpenGL; ostane, ker nic
+	// ne stane in varuje pred ponovnim vstopom.
 	std::recursive_mutex stateMutex;
 };

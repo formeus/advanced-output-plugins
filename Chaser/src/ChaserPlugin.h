@@ -54,8 +54,6 @@ private:
 	// The selected curve, or nullptr for Linear (also when the selection
 	// doesn't resolve, e.g. the file is momentarily unreadable).
 	const ChaserEnvelope* SelectedEnvelope() const;
-	// Keeps the Project dropdown in step with the files the editor writes.
-	void UpdateProjectDropdownIfChanged();
 	static std::string ResolveScreensetupPath();
 	// Not static any more: which sequence file this instance reads depends on
 	// the Project dropdown.
@@ -166,12 +164,6 @@ private:
 	std::vector< std::string >      lastEnvelopeDropdownNames;
 	std::string                     lastSelectedEnvelopeName;
 
-	// -- Project list cache. Gated on the Preferences directory's mtime,
-	// which moves when a project file appears or disappears, so the dropdown
-	// follows the editor without re-listing the directory every frame. --
-	std::vector< std::string >      lastProjectNames;
-	long long                       lastProjectDirStamp   = 0;
-	bool                            projectDirCheckedOnce = false;
 	std::vector< size_t >           userSequenceIndices;
 	std::vector< std::string >      lastPatternDropdownNames;
 	std::string                     lastSelectedPatternName;
@@ -186,8 +178,8 @@ private:
 	// the render thread. The Project setter reloads the sequence file and so
 	// rebuilds the same containers ProcessOpenGL is walking; unguarded, the two
 	// freed the same vector at once and took Arena down (Delayer crash,
-	// 2026-12-02). Every setter and ProcessOpenGL hold this. Recursive because
-	// UpdateProjectDropdownIfChanged calls SetFloatParameter from inside
-	// ProcessOpenGL.
+	// 2026-12-02). Every setter and ProcessOpenGL hold this. Recursive: nekoc je seznam
+	// projektov klical SetFloatParameter iz ProcessOpenGL; ostane, ker nic
+	// ne stane in varuje pred ponovnim vstopom.
 	std::recursive_mutex stateMutex;
 };

@@ -18,7 +18,7 @@ ID: Resolume stores it in every saved composition.
 
 | # | name | type | notes |
 |---|---|---|---|
-| 0 | Project | option | `Active (editor)` + projects, as in every sibling |
+| 0 | Project | option | hidden and ignored since 2026-12-08 (root `CLAUDE.md`) |
 | 1 | View | option | `All` + the editor's views, as in Random |
 | 2 | Sample Mode | option | `Center` / `Average` / `Blend`, default **Average** |
 | 3 | Color Mode | option | `Color` / `Luminance` |

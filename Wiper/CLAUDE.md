@@ -23,7 +23,7 @@ stores — **append, never insert**, once a composition with Wiper exists):
 
 | # | Param | Type | Notes |
 |---|---|---|---|
-| 0 | Project | option | `Active (editor)` + projects, pinned by name, reloads in its setter |
+| 0 | Project | option | hidden and ignored since 2026-12-08 (root `CLAUDE.md`) |
 | 1 | Pattern | option | `Off` + generated patterns; wins over Sequence |
 | 2 | Sequence | option | user sequences; `All Slices` when there are none |
 | 3 | Step | 0..1 | externally driven (BPM Sync / Timeline / FFT). Auto only |

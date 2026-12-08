@@ -56,7 +56,6 @@ private:
 	void ReloadSequenceFileIfChanged();
 	void RebuildStepSets();
 	void UpdateSequenceDropdownIfChanged();
-	void UpdateProjectDropdownIfChanged();
 	void UpdateDelayDisplayName();
 	static std::string ResolveScreensetupPath();
 	std::string        ResolveSequenceFilePath() const;
@@ -139,10 +138,6 @@ private:
 	std::string                lastSelectedPatternName;
 	std::vector< size_t >      patternSequenceIndices;
 
-	std::vector< std::string > lastProjectNames;
-	long long                  lastProjectDirStamp   = 0;
-	bool                       projectDirCheckedOnce = false;
-
 	// The Sequence Editor's monitor file (ChaserStatus/), rewritten at most
 	// once a second from ProcessOpenGL and removed with the instance.
 	StatusWriter status;
@@ -152,8 +147,8 @@ private:
 	// the render thread. The Project setter reloads the sequence file and so
 	// rebuilds the same containers ProcessOpenGL is walking; unguarded, the two
 	// freed the same vector at once and took Arena down (Delayer crash,
-	// 2026-12-02). Every setter and ProcessOpenGL hold this. Recursive because
-	// UpdateProjectDropdownIfChanged calls SetFloatParameter from inside
-	// ProcessOpenGL.
+	// 2026-12-02). Every setter and ProcessOpenGL hold this. Recursive: nekoc je seznam
+	// projektov klical SetFloatParameter iz ProcessOpenGL; ostane, ker nic
+	// ne stane in varuje pred ponovnim vstopom.
 	std::recursive_mutex stateMutex;
 };

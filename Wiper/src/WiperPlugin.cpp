@@ -128,6 +128,11 @@ WiperPlugin::WiperPlugin()
 
 	SetParamInfo( PT_PROJECT, "Project", FF_TYPE_OPTION, static_cast< float >( projectIndex ) );
 	SetParamElements( PT_PROJECT, { "Active (editor)" }, { 0.0f }, false );
+	// Skrit od 2026-12-08, kot pri Hybrid Constructs: vsaka instanca igra
+	// projekt, ki je odprt v urejevalniku (ChaserSequences.json). Parameter
+	// ostane na svojem indeksu, da se v shranjenih kompozicijah noben
+	// kasnejsi parameter ne premakne; shranjena vrednost se prezre.
+	SetParamVisibility( PT_PROJECT, false, false );
 
 	SetParamInfo( PT_PATTERN, "Pattern", FF_TYPE_OPTION, static_cast< float >( patternIndex ) );
 	SetParamElements( PT_PATTERN, { "Off" }, { 0.0f }, false );
@@ -198,52 +203,6 @@ std::string WiperPlugin::ResolveScreensetupPath()
 std::string WiperPlugin::ResolveSequenceFilePath() const
 {
 	return SequenceFilePathForProject( selectedProjectName );
-}
-
-void WiperPlugin::UpdateProjectDropdownIfChanged()
-{
-	const long long stamp = SequenceDirStamp();
-	if( stamp == lastProjectDirStamp && projectDirCheckedOnce )
-		return;
-	lastProjectDirStamp   = stamp;
-	projectDirCheckedOnce = true;
-
-	std::vector< std::string > names = ListSequenceProjects();
-	if( names == lastProjectNames )
-		return;
-	lastProjectNames = names;
-
-	std::vector< std::string > labels;
-	std::vector< float >       values;
-	labels.push_back( "Active (editor)" );
-	values.push_back( 0.0f );
-	for( size_t i = 0; i < names.size(); ++i )
-	{
-		labels.push_back( names[ i ] );
-		values.push_back( static_cast< float >( i + 1 ) );
-	}
-	SetParamElements( PT_PROJECT, labels, values, true );
-
-	// Pinned by NAME across a rebuild (Chaser/CLAUDE.md -> Picking a project).
-	if( selectedProjectName.empty() )
-	{
-		projectIndex = 0;
-	}
-	else
-	{
-		auto hit = std::find( names.begin(), names.end(), selectedProjectName );
-		if( hit != names.end() )
-		{
-			projectIndex = static_cast< int >( std::distance( names.begin(), hit ) ) + 1;
-		}
-		else
-		{
-			FFGLLog::LogToHost( ( "Wiper: project '" + selectedProjectName + "' is gone, falling back to the editor's active project" ).c_str() );
-			selectedProjectName.clear();
-			projectIndex = 0;
-		}
-	}
-	SetFloatParameter( PT_PROJECT, static_cast< float >( projectIndex ) );
 }
 
 void WiperPlugin::ReloadScreensetupIfChanged()
@@ -338,8 +297,6 @@ void WiperPlugin::RebuildDirectionMap()
 
 void WiperPlugin::ReloadSequenceFileIfChanged()
 {
-	UpdateProjectDropdownIfChanged();
-
 	const std::string resolvedPath = ResolveSequenceFilePath();
 
 	std::error_code ec;
@@ -786,21 +743,9 @@ FFResult WiperPlugin::SetFloatParameter( unsigned int dwIndex, float value )
 	switch( dwIndex )
 	{
 	case PT_PROJECT:
-	{
-		projectIndex                          = RoundToInt( value );
-		const std::string previousProjectName = selectedProjectName;
-		selectedProjectName.clear();
-		if( projectIndex > 0 && static_cast< size_t >( projectIndex - 1 ) < lastProjectNames.size() )
-			selectedProjectName = lastProjectNames[ static_cast< size_t >( projectIndex - 1 ) ];
-		// Load the project's file NOW: Resolume restores setters in index
-		// order, and Pattern/Sequence/Envelope must resolve their saved names
-		// against this project's lists, not the editor-active one's. Gated on
-		// a real change, which also stops the recursion through
-		// UpdateProjectDropdownIfChanged.
-		if( selectedProjectName != previousProjectName )
-			ReloadSequenceFileIfChanged();
+		// Skrit parameter (glej konstruktor): vrednost iz starejse kompozicije,
+		// ki je kazala na drug projekt, se namenoma prezre.
 		break;
-	}
 	case PT_PATTERN:
 		patternIndex = RoundToInt( value );
 		if( patternIndex >= 0 && patternIndex < static_cast< int >( lastPatternDropdownNames.size() ) )
@@ -891,7 +836,7 @@ float WiperPlugin::GetFloatParameter( unsigned int index )
 	switch( index )
 	{
 	case PT_PROJECT:
-		return static_cast< float >( projectIndex );
+		return 0.0f;
 	case PT_PATTERN:
 		return static_cast< float >( patternIndex );
 	case PT_SEQUENCE:

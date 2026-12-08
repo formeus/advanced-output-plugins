@@ -44,8 +44,6 @@ private:
 	const ChaserView* SelectedView() const;
 	static std::string ResolveScreensetupPath();
 	std::string        ResolveSequenceFilePath() const;
-	// Keeps the Project dropdown in step with the files the editor writes.
-	void UpdateProjectDropdownIfChanged();
 
 	ffglex::FFGLShader     shader;
 	ffglex::FFGLScreenQuad quad;
@@ -60,9 +58,6 @@ private:
 	// NAME is authoritative; the index is re-derived when the list changes.
 	int         projectIndex = 0;
 	std::string selectedProjectName;
-	std::vector< std::string > lastProjectNames;
-	long long                  lastProjectDirStamp   = 0;
-	bool                       projectDirCheckedOnce = false;
 
 	// 0 = "All" (every slice minus hiddenSlices); 1..N = the Nth view in the
 	// file. Pinned by NAME across a rebuild; empty name = All.
@@ -112,8 +107,8 @@ private:
 	// the render thread. The Project setter reloads the sequence file and so
 	// rebuilds the same containers ProcessOpenGL is walking; unguarded, the two
 	// freed the same vector at once and took Arena down (Delayer crash,
-	// 2026-12-02). Every setter and ProcessOpenGL hold this. Recursive because
-	// UpdateProjectDropdownIfChanged calls SetFloatParameter from inside
-	// ProcessOpenGL.
+	// 2026-12-02). Every setter and ProcessOpenGL hold this. Recursive: nekoc je seznam
+	// projektov klical SetFloatParameter iz ProcessOpenGL; ostane, ker nic
+	// ne stane in varuje pred ponovnim vstopom.
 	std::recursive_mutex stateMutex;
 };

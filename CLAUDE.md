@@ -473,10 +473,40 @@ Tiler's `Matrix` was appended to the `Mode` option list (value 3), so no
 index or value moved. Every plugin added in this round (Sampler, Wiper,
 Delayer, the four blends) declares its list **append-only** from now on.
 
+## The Project control is hidden: every instance plays the editor's project (2026-12-08)
+
+The user's call, after comparing with Hybrid Constructs' Chaser (whose plugins
+have no project choice at all: they follow the one document open in the app).
+The per-instance `Project` dropdown listed every offered project, Resolume drew
+it as a row of segments, and it was a trap besides: Resolume stores an option
+parameter **by index** (`<ParamChoice name="Project" … value="2"/>`), so any
+change to the alphabetical list silently repointed saved shows at another wall.
+
+- In all eleven slice plugins and blends `PT_PROJECT` is still registered at
+  its index (0, or 1 in the blends after Opacity), hidden with
+  `SetParamVisibility( PT_PROJECT, false, false )` in the constructor, its
+  setter ignores the value and its getter returns 0. **Never remove it**: every
+  later parameter would move one slot in every saved composition.
+  `UpdateProjectDropdownIfChanged` and its list cache are gone;
+  `selectedProjectName` stays empty, so `ResolveSequenceFilePath()` is always
+  `ChaserSequences.json`. Checked by loading each built bundle through
+  `plugMain` (`FF_GET_PRAMETER_VISIBILITY` = 0 for Project, 1 for the rest).
+  Whether Arena's panel honours a param hidden from the start is for the user
+  to confirm; if it does not, the control is merely inert.
+- `SequenceFileParser`'s `ListSequenceProjects` / `SequenceDirStamp` /
+  `SequenceFilePathForProject` are left in the eleven byte-identical copies,
+  now unused (or called with `""`), rather than touching 22 files.
+- The editor dropped the *Offer in the plugins' Project list* tick and
+  `exposeToPlugins`; `allProjectPayloads()` returns `[]`, so `server.py` prunes
+  the old `ChaserSequences - <name>.json` files on the next healthy save.
+- **Known cost:** one composition can no longer drive two walls from two
+  projects (`Tivoli_Uros_Tjasa.avc` did: HalaTivoli and LR HalaTivoli). The
+  answer is one project holding both walls, split with Views.
+
 ## The derived plugin file and its parser
 
-The editor writes `ChaserSequences.json` (the `Active (editor)` project) and
-one `ChaserSequences - <name>.json` per offered project into
+The editor writes `ChaserSequences.json` (the project open in the editor, the
+only file the plugins read since 2026-12-08) into
 `~/Documents/Resolume Arena/Preferences/`. Top-level keys: `sequences`,
 `hiddenSlices`, `views`, `envelopes` (256 opacity samples each) and
 `directions` (only slices not on Auto; key absent when all are Auto). Every
@@ -519,7 +549,8 @@ done**. See `Chaser/CLAUDE.md` → "1024 slices (Phase C)".
 Resolume calls `SetFloatParameter` on its own threads (the crash report names
 **"Input Controller"** for a Project dropdown click; MIDI and OSC go the same
 way) while `ProcessOpenGL` runs on the **Render Thread**. The Project setter
-reloads the sequence file inside the setter (so Pattern/Sequence/View resolve
+(a no-op since the control was hidden, 2026-12-08, but the lock stays for
+every other setter) reloaded the sequence file inside the setter (so Pattern/Sequence/View resolve
 against the right project on restore), which rebuilds `cachedStepSets` and
 the dropdown lists — exactly what the render thread was walking. On
 2026-12-02 Arena aborted with both threads inside
@@ -549,7 +580,7 @@ ColorGrade or MaskBlend) write
 `~/Documents/Resolume Arena/Preferences/ChaserStatus/<plugin>-<pid>-<instance>.json`
 from `ProcessOpenGL` at most once a second, atomically, and delete it in the
 destructor; the editor reads them via `GET /api/status`. **Never write into
-`Preferences/` itself**: every plugin re-lists its Project dropdown when that
+`Preferences/` itself**: every plugin re-listed its Project dropdown (until it was hidden on 2026-12-08) when that
 directory's mtime moves, so a once-a-second file there would re-list projects
 once a second in every instance. The subfolder moves only its own mtime.
 Numbers are formatted locale-free (a Slovene locale turns `0.42` into `0,42`).
@@ -576,6 +607,16 @@ One-time: `Chaser/SequenceEditor/install.sh` installs a `chaser` command and
 `~/Applications/Chaser Sequence Editor.app` — a real Cocoa app (WKWebView on
 the local server) with its own Dock icon. `chaser` opens it; `chaser --help`
 lists the rest.
+
+Since 2026-12-08 the editor follows Hybrid Constructs' layout: **Views** is
+its own page on the mode rail (view list, then that view's slices with a
+sentence saying what the eye means; a click on the wall adds or removes a
+slice), the Sequences sidebar holds only sequences, the step bar names the
+current sequence in every mode with a strip (`‹ ›`, `↑`/`↓`; Factory lost its
+own sequence picker), **New** makes a sequence without asking for a name (as
+long as the current one, else 16 steps, so Step keeps the same tempo across
+them) and a line on top of the wall says what a click does now. See
+`Chaser/CLAUDE.md` → "Editor: Views page and the first click".
 
 Sequences the user authors by hand also store **position anchors** — where on
 the wall each clicked slice was at the time — so moving slices in Arena can

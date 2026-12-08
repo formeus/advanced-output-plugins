@@ -97,6 +97,11 @@ SamplerPlugin::SamplerPlugin()
 	// as every sibling. Repopulated at runtime from the files on disk.
 	SetParamInfo( PT_PROJECT, "Project", FF_TYPE_OPTION, static_cast< float >( projectIndex ) );
 	SetParamElements( PT_PROJECT, { "Active (editor)" }, { 0.0f }, false );
+	// Skrit od 2026-12-08, kot pri Hybrid Constructs: vsaka instanca igra
+	// projekt, ki je odprt v urejevalniku (ChaserSequences.json). Parameter
+	// ostane na svojem indeksu, da se v shranjenih kompozicijah noben
+	// kasnejsi parameter ne premakne; shranjena vrednost se prezre.
+	SetParamVisibility( PT_PROJECT, false, false );
 
 	// Which slices get a colour. "All" = every slice minus the hidden ones;
 	// the rest are the editor's views, repopulated at runtime.
@@ -143,61 +148,8 @@ std::string SamplerPlugin::ResolveSequenceFilePath() const
 	return SequenceFilePathForProject( selectedProjectName );
 }
 
-// Same as Random's: the dropdown follows the files on disk, gated on the
-// Preferences directory's mtime, and the selection is pinned by NAME.
-void SamplerPlugin::UpdateProjectDropdownIfChanged()
-{
-	const long long stamp = SequenceDirStamp();
-	if( stamp == lastProjectDirStamp && projectDirCheckedOnce )
-		return;
-	lastProjectDirStamp   = stamp;
-	projectDirCheckedOnce = true;
-
-	std::vector< std::string > names = ListSequenceProjects();
-	if( names == lastProjectNames )
-		return;
-	lastProjectNames = names;
-
-	std::vector< std::string > labels;
-	std::vector< float >       values;
-	labels.push_back( "Active (editor)" );
-	values.push_back( 0.0f );
-	for( size_t i = 0; i < names.size(); ++i )
-	{
-		labels.push_back( names[ i ] );
-		values.push_back( static_cast< float >( i + 1 ) );
-	}
-	SetParamElements( PT_PROJECT, labels, values, true );
-
-	if( selectedProjectName.empty() )
-	{
-		projectIndex = 0;
-	}
-	else
-	{
-		auto hit = std::find( names.begin(), names.end(), selectedProjectName );
-		if( hit != names.end() )
-		{
-			projectIndex = static_cast< int >( std::distance( names.begin(), hit ) ) + 1;
-		}
-		else
-		{
-			// Renamed or deleted: fall back to the editor's active project,
-			// never to whichever project now sits at the old index.
-			FFGLLog::LogToHost( ( "Sampler: project '" + selectedProjectName + "' is gone, falling back to the editor's active project" ).c_str() );
-			selectedProjectName.clear();
-			projectIndex = 0;
-		}
-	}
-	SetFloatParameter( PT_PROJECT, static_cast< float >( projectIndex ) );
-}
-
 void SamplerPlugin::ReloadSequenceFileIfChanged()
 {
-	// Before resolving the path: the Project dropdown decides which file
-	// that is.
-	UpdateProjectDropdownIfChanged();
-
 	const std::string resolvedPath = ResolveSequenceFilePath();
 
 	std::error_code ec;
@@ -532,24 +484,9 @@ FFResult SamplerPlugin::SetFloatParameter( unsigned int dwIndex, float value )
 	switch( dwIndex )
 	{
 	case PT_PROJECT:
-	{
-		projectIndex = RoundToInt( value );
-		// The NAME is what's kept: the index is only a position in a list the
-		// editor can reorder under us.
-		const std::string previousProjectName = selectedProjectName;
-		selectedProjectName.clear();
-		if( projectIndex > 0 && static_cast< size_t >( projectIndex - 1 ) < lastProjectNames.size() )
-			selectedProjectName = lastProjectNames[ static_cast< size_t >( projectIndex - 1 ) ];
-
-		// Load the new project's file NOW: Resolume restores setters in index
-		// order, Project (0) before View (1), and View's saved index has to be
-		// resolved against THIS project's views. Gated on an actual change,
-		// which also stops UpdateProjectDropdownIfChanged's call back into
-		// here from recursing. Same as Random's.
-		if( selectedProjectName != previousProjectName )
-			ReloadSequenceFileIfChanged();
+		// Skrit parameter (glej konstruktor): vrednost iz starejse kompozicije,
+		// ki je kazala na drug projekt, se namenoma prezre.
 		break;
-	}
 	case PT_VIEW:
 		viewIndex = RoundToInt( value );
 		// Only a real list may change the remembered name.
@@ -583,7 +520,7 @@ float SamplerPlugin::GetFloatParameter( unsigned int index )
 	switch( index )
 	{
 	case PT_PROJECT:
-		return static_cast< float >( projectIndex );
+		return 0.0f;
 	case PT_VIEW:
 		return static_cast< float >( viewIndex );
 	case PT_SAMPLE_MODE:

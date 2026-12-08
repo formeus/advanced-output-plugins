@@ -236,6 +236,11 @@ TilerPlugin::TilerPlugin()
 	// editor has open. Repopulated at runtime from the files actually on disk.
 	SetParamInfo( PT_PROJECT, "Project", FF_TYPE_OPTION, static_cast< float >( projectIndex ) );
 	SetParamElements( PT_PROJECT, { "Active (editor)" }, { 0.0f }, false );
+	// Skrit od 2026-12-08, kot pri Hybrid Constructs: vsaka instanca igra
+	// projekt, ki je odprt v urejevalniku (ChaserSequences.json). Parameter
+	// ostane na svojem indeksu, da se v shranjenih kompozicijah noben
+	// kasnejsi parameter ne premakne; shranjena vrednost se prezre.
+	SetParamVisibility( PT_PROJECT, false, false );
 
 	// Which part of the wall this instance tiles -- the real product's "View".
 	// Entry 0 is always "All" = every slice minus hiddenSlices, exactly what
@@ -395,61 +400,6 @@ std::string TilerPlugin::ResolveSequenceFilePath() const
 	return SequenceFilePathForProject( selectedProjectName );
 }
 
-// The Project dropdown follows the files on disk, so creating or deleting a
-// project in the editor shows up here without a reload. Gated on the
-// Preferences directory's mtime rather than re-listing it every frame --
-// adding or removing a file moves it, which is exactly the event we care about.
-void TilerPlugin::UpdateProjectDropdownIfChanged()
-{
-	const long long stamp = SequenceDirStamp();
-	if( stamp == lastProjectDirStamp && projectDirCheckedOnce )
-		return;
-	lastProjectDirStamp   = stamp;
-	projectDirCheckedOnce = true;
-
-	std::vector< std::string > names = ListSequenceProjects();
-	if( names == lastProjectNames )
-		return;
-	lastProjectNames = names;
-
-	// Entry 0 is the editor's active project and always exists, so the dropdown
-	// is never empty and index 0 always means the old behaviour.
-	std::vector< std::string > labels;
-	std::vector< float >       values;
-	labels.push_back( "Active (editor)" );
-	values.push_back( 0.0f );
-	for( size_t i = 0; i < names.size(); ++i )
-	{
-		labels.push_back( names[ i ] );
-		values.push_back( static_cast< float >( i + 1 ) );
-	}
-	SetParamElements( PT_PROJECT, labels, values, true );
-
-	// Pinned by NAME across a rebuild, same as the Sequence dropdown: adding a
-	// project must not silently repoint an instance at a different wall.
-	if( selectedProjectName.empty() )
-	{
-		projectIndex = 0;
-	}
-	else
-	{
-		auto hit = std::find( names.begin(), names.end(), selectedProjectName );
-		if( hit != names.end() )
-		{
-			projectIndex = static_cast< int >( std::distance( names.begin(), hit ) ) + 1;
-		}
-		else
-		{
-			// Renamed or deleted. Fall back to the editor's active project
-			// rather than to some arbitrary neighbour.
-			FFGLLog::LogToHost( ( "Tiler: project '" + selectedProjectName + "' is gone, falling back to the editor's active project" ).c_str() );
-			selectedProjectName.clear();
-			projectIndex = 0;
-		}
-	}
-	SetFloatParameter( PT_PROJECT, static_cast< float >( projectIndex ) );
-}
-
 void TilerPlugin::ReloadScreensetupIfChanged()
 {
 	const std::string resolvedPath = ResolveScreensetupPath();
@@ -526,10 +476,6 @@ void TilerPlugin::ReloadScreensetupIfChanged()
 
 void TilerPlugin::ReloadSequenceFileIfChanged()
 {
-	// Before resolving the path: the Project dropdown decides which file that
-	// is, and it follows the files the editor writes.
-	UpdateProjectDropdownIfChanged();
-
 	const std::string resolvedPath = ResolveSequenceFilePath();
 
 	std::error_code ec;
@@ -1353,30 +1299,9 @@ FFResult TilerPlugin::SetFloatParameter( unsigned int dwIndex, float value )
 	switch( dwIndex )
 	{
 	case PT_PROJECT:
-	{
-		projectIndex = RoundToInt( value );
-		// The NAME is what's kept: the index is only a position in a list the
-		// editor can reorder under us, so storing it alone would silently
-		// repoint the instance at a different wall.
-		const std::string previousProjectName = selectedProjectName;
-		selectedProjectName.clear();
-		if( projectIndex > 0 && static_cast< size_t >( projectIndex - 1 ) < lastProjectNames.size() )
-			selectedProjectName = lastProjectNames[ static_cast< size_t >( projectIndex - 1 ) ];
-
-		// Load the new project's file NOW, not on the next frame. Resolume
-		// restores a saved composition by calling the setters in index order,
-		// and Project (0) comes before View, Pattern and Sequence. Waiting for
-		// ProcessOpenGL meant Sequence's saved index was resolved against the
-		// *Active* project's list, its name was then missing from the real
-		// project's list, and every reload fell back to "All Slices" (and View,
-		// which lives in the same file, to "All"). It is
-		// only file I/O, no GL. Gated on an actual change, which also stops the
-		// call UpdateProjectDropdownIfChanged makes back into here from
-		// recursing.
-		if( selectedProjectName != previousProjectName )
-			ReloadSequenceFileIfChanged();
+		// Skrit parameter (glej konstruktor): vrednost iz starejse kompozicije,
+		// ki je kazala na drug projekt, se namenoma prezre.
 		break;
-	}
 	case PT_VIEW:
 		viewIndex = RoundToInt( value );
 		// Remember the NAME ("" for All). An index past the end of the current
@@ -1528,7 +1453,7 @@ float TilerPlugin::GetFloatParameter( unsigned int index )
 	switch( index )
 	{
 	case PT_PROJECT:
-		return static_cast< float >( projectIndex );
+		return 0.0f;
 	case PT_VIEW:
 		return static_cast< float >( viewIndex );
 	case PT_PATTERN:

@@ -24,7 +24,7 @@ stores — **append, never insert**, once a composition with Delayer exists):
 
 | # | Param | Type | Notes |
 |---|---|---|---|
-| 0 | Project | option | `Active (editor)` + projects, pinned by name, reloads in its setter |
+| 0 | Project | option | hidden and ignored since 2026-12-08 (root `CLAUDE.md`) |
 | 1 | Pattern | option | `Off` + generated patterns; wins over Sequence |
 | 2 | Sequence | option | user sequences; `All Slices` when there are none |
 | 3 | Delay | 0..16, default 1 | delay of the LAST step, in `Unit`, real units (`AddRangedParam`) |
