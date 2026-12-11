@@ -1,0 +1,28 @@
+name: Build Planet 6 Plugins (macOS)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build all plugins (Universal Intel + Apple Silicon)
+        run: |
+          mkdir -p release_bundles
+          for p in Chaser Bumper Random Outliner Tiler Sampler Wiper Delayer ChaserBlend BumperBlend RandomBlend; do
+            cmake -S "$p" -B "$p/build" -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
+            cmake --build "$p/build" --config Release
+            find "$p/build" -name "*.bundle" -exec cp -R {} release_bundles/ \;
+          done
+
+      - name: Upload compiled bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: Planet6-Plugins-macOS
+          path: release_bundles/*.bundle
